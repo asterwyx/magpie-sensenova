@@ -4,6 +4,7 @@
 // lists what came.
 import { generateKeyPairSync } from "node:crypto"
 import { _internal } from "./index.mjs"
+import { AI_ENDPOINTS } from "./lib/ai.mjs"
 
 export function fakeSenseNova() {
   const routes = new Map()
@@ -25,6 +26,7 @@ export function fakeSenseNova() {
   })
   const origin = `http://127.0.0.1:${server.port}`
   const was = { ..._internal.ENDPOINTS }
+  const wasAI = { ...AI_ENDPOINTS }
   // the plugin appends its own paths to these: the token endpoint's
   // "/oauth2/token", the IAM login's "/iam/authn/...", the JWKS document's
   // "/.well-known/jwks.json"
@@ -35,6 +37,7 @@ export function fakeSenseNova() {
     jwks: origin + "/.well-known/jwks.json",
     api: origin,
   })
+  Object.assign(AI_ENDPOINTS, { keys: origin + "/iam/idp/v1/apiKeys" })
   return {
     origin,
     seen,
@@ -42,6 +45,7 @@ export function fakeSenseNova() {
     close() {
       server.stop(true)
       Object.assign(_internal.ENDPOINTS, was)
+      Object.assign(AI_ENDPOINTS, wasAI)
     },
   }
 }

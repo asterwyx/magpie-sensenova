@@ -1,7 +1,7 @@
 import "./nonet.mjs"
 import { afterEach, expect, test } from "bun:test"
 import { SenseNovaAIAuthPlugin, SenseNovaAuthPlugin } from "./opencode.mjs"
-import { fakeSenseNova, json } from "./fake.mjs"
+import { fakeSenseNova, json, jwtOf } from "./fake.mjs"
 import { AI_CONSOLE_ORIGIN, completeAISignIn } from "./lib/ai.mjs"
 import { readConsoleAccessToken } from "./lib/browser.mjs"
 import { unseal } from "./lib/dpapi.mjs"
@@ -23,7 +23,8 @@ test("OpenCode exposes separate international and mainland providers", async () 
   })
   expect(cfg.provider["sensenova-token-plan"].api).toBe("https://token.sensenova.cn/v1")
   expect(international.provider.id).toBe(international.auth.provider)
-  expect(international.auth.methods.map((method) => method.type)).toEqual(["oauth", "api"])
+  expect(international.auth.methods.map((method) => method.type)).toEqual(["oauth", "api", "api"])
+  expect(international.auth.methods.map((method) => method.label)).toContain("Console token (remote sign-in)")
   expect(international.auth.methods[0].label).toContain("remote")
   expect(typeof international.auth.usage).toBe("function")
   expect(international.auth.refresh).toBeUndefined()
@@ -75,7 +76,7 @@ test("an international API key can sign in, list models and call chat completion
     return json({ choices: [{ message: { role: "assistant", content: "Hello" } }] })
   })
   const plugin = await SenseNovaAIAuthPlugin({}, { baseURL: `${baseURL}/` })
-  const result = await plugin.auth.methods.find((method) => method.type === "api").authorize({ apiKey: " Bearer sk-international " })
+  const result = await plugin.auth.methods.find((method) => method.label === "API key").authorize({ apiKey: " Bearer sk-international " })
   expect(result.type).toBe("success")
   const auth = { type: "api", key: result.key }
   const loader = await plugin.auth.loader(() => auth)
@@ -99,7 +100,7 @@ test("direct API key sign-in requires an authentic catalogue response", async ()
     ? new Response("<html>Proxy sign-in</html>", { headers: { "content-type": "text/html" } })
     : json({}, 503))
   const plugin = await SenseNovaAIAuthPlugin({}, { baseURL: `${server.origin}/v1` })
-  const method = plugin.auth.methods.find((entry) => entry.type === "api")
+  const method = plugin.auth.methods.find((entry) => entry.label === "API key")
   expect(await method.authorize({ apiKey: "not-an-api-key" })).toMatchObject({ type: "failed" })
   expect(server.seen).toHaveLength(0)
   expect(await method.authorize({ apiKey: "sk-html" })).toMatchObject({ type: "failed" })
@@ -143,6 +144,70 @@ test("a local browser sign-in's console token reads the international credit poo
   expect(server.seen.map((request) => request.path)).toEqual(["/lite/console/v1/tokenplan/pool-usage"])
 })
 
+test("a pasted console token signs in remotely, creates a key and reads credits", async () => {
+  server = fakeSenseNova()
+  const token = jwtOf({ ext: { username: "nova-user" }, sub: "uid-1" })
+  server.route("GET /lite/console/v1/tokenplan/pool-usage", (request) => {
+    expect(request.headers.get("authorization")).toBe(`Bearer ${token}`)
+    return json({
+      plan: { name: "Free Plan" },
+      pools: [{
+        name: "General pool",
+        pool_type: "default",
+        window_5h: { limit: "100", remaining: "40", reset_at: "1730000000" },
+      }],
+    })
+  })
+  server.route("POST /iam/idp/v1/apiKeys", (request) => {
+    expect(request.headers.get("authorization")).toBe(`Bearer ${token}`)
+    expect(request.json).toMatchObject({ displayname: expect.stringMatching(/^magpie-/) })
+    return json({ api_key_plain: "sk-remote-console" })
+  })
+  const plugin = await SenseNovaAIAuthPlugin({}, {
+    baseURL: `${server.origin}/v1`,
+    consoleOrigin: server.origin,
+  })
+  const method = plugin.auth.methods.find((entry) => entry.label === "Console token (remote sign-in)")
+  const result = await method.authorize({ accessToken: ` Bearer ${token} ` })
+  expect(result.type).toBe("success")
+  expect(await unseal(result.key)).toBe("sk-remote-console")
+  expect(await unseal(result.metadata.accessToken)).toBe(token)
+  const usage = await plugin.auth.usage(() => ({ type: "api", key: result.key, metadata: result.metadata }))
+  expect(usage.plan).toBe("Free Plan")
+  expect(usage.windows.map((w) => [w.amount, w.limit])).toEqual([[60, 100]])
+  expect(server.seen.map((request) => request.path)).toEqual([
+    "/lite/console/v1/tokenplan/pool-usage",
+    "/iam/idp/v1/apiKeys",
+    "/lite/console/v1/tokenplan/pool-usage",
+  ])
+})
+
+test("a console token the platform refuses signs no key in", async () => {
+  server = fakeSenseNova()
+  server.route("GET /lite/console/v1/tokenplan/pool-usage", () => json({ message: "Unauthenticated" }, 401))
+  const plugin = await SenseNovaAIAuthPlugin({}, {
+    baseURL: `${server.origin}/v1`,
+    consoleOrigin: server.origin,
+  })
+  const method = plugin.auth.methods.find((entry) => entry.label === "Console token (remote sign-in)")
+  const result = await method.authorize({ accessToken: jwtOf({ sub: "uid-2" }) })
+  expect(result.type).toBe("failed")
+  expect(result.error).toContain("refused")
+  expect(server.seen.some((request) => request.path === "/iam/idp/v1/apiKeys")).toBe(false)
+})
+
+test("the console-token method takes the token, not a login URL", async () => {
+  server = fakeSenseNova()
+  const plugin = await SenseNovaAIAuthPlugin({}, {
+    baseURL: `${server.origin}/v1`,
+    consoleOrigin: server.origin,
+  })
+  const method = plugin.auth.methods.find((entry) => entry.label === "Console token (remote sign-in)")
+  expect(method.prompts[0].validate("https://platform.sensenova.ai/?code=x")).toBeTruthy()
+  expect(method.prompts[0].validate(jwtOf({ sub: "uid-3" }))).toBeUndefined()
+  expect(server.seen).toHaveLength(0)
+})
+
 test("an expired international console token asks for a fresh browser sign-in", async () => {
   server = fakeSenseNova()
   server.route("GET /lite/console/v1/tokenplan/pool-usage", () => json({ message: "Unauthenticated" }, 401))
@@ -160,7 +225,7 @@ test("a refused international key does not list configured models", async () => 
   server.route("GET /v1/models", () => json({ error: "Authorization Not Found" }, 401))
   const plugin = await SenseNovaAIAuthPlugin({}, { baseURL: `${server.origin}/v1` })
   const auth = { type: "api", key: "sk-refused" }
-  expect(await plugin.auth.methods.find((method) => method.type === "api").authorize({ apiKey: auth.key })).toEqual({
+  expect(await plugin.auth.methods.find((method) => method.label === "API key").authorize({ apiKey: auth.key })).toEqual({
     type: "failed",
     error: "API key refused (HTTP 401)",
   })
@@ -202,6 +267,7 @@ test("browser sign-in creates a key at the international IAM and keeps the conso
   })
   expect(result.type).toBe("success")
   expect(await unseal(result.access)).toBe("console-token")
+  expect(await unseal(result.metadata.accessToken)).toBe("console-token")
   expect(result.refresh).toBeUndefined()
   const plugin = await SenseNovaAIAuthPlugin()
   expect(await plugin.auth.loader(() => ({ type: "api", key: result.key }))).toEqual({

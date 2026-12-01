@@ -8,8 +8,8 @@
       "providers": ["sensenova-token-plan", "sensenova-ai"],
       "community": true,
       "summary": {
-        "en": "SenseNova (SenseTime 日日新) Token Plan and SenseNova AI: browser or console sign-in reads the credit pools, their 5-hour and 7-day windows and the expiring grants, and serves the plan's own models; the international site uses a pasted API key or a local browser sign-in and discovers its models live.",
-        "zh": "商汤日日新 Token Plan 与 SenseNova AI 国际站：浏览器或控制台登录读取积分池、5 小时 / 7 天窗口与将过期的返赠余额，并直接调用计划内模型；国际站支持粘贴 API Key 或本地浏览器登录，实时发现模型目录。"
+        "en": "SenseNova (SenseTime 日日新) Token Plan and SenseNova AI: browser or console sign-in reads the credit pools, their 5-hour and 7-day windows and the expiring grants, and serves the plan's own models; the international site uses a pasted API key or a local browser sign-in, discovers its models live, and reads its credit pools after a local browser sign-in.",
+        "zh": "商汤日日新 Token Plan 与 SenseNova AI 国际站：浏览器或控制台登录读取积分池、5 小时 / 7 天窗口与将过期的返赠余额，并直接调用计划内模型；国际站支持粘贴 API Key 或本地浏览器登录，实时发现模型目录，本地登录同时读取积分池。"
       }
     }
   ]

@@ -11,7 +11,8 @@
  * existing account keeps its models and groups.
  */
 
-import { browserCandidates, startLoginCapture } from "./lib/browser.mjs";
+import { AI_CONSOLE_ORIGIN, completeAISignIn } from "./lib/ai.mjs";
+import { browserCandidates, startConsoleSignIn, startLoginCapture } from "./lib/browser.mjs";
 import { seal, unseal } from "./lib/dpapi.mjs";
 import { ensureKey } from "./lib/keys.mjs";
 import { createPkce } from "./lib/pkce.mjs";
@@ -43,6 +44,8 @@ import {
 } from "./lib/models.mjs";
 
 const PROVIDER_ID = "sensenova-token-plan";
+const AI_PROVIDER_ID = "sensenova-ai";
+const AI_BASE_URL = "https://token.sensenova.ai/v1";
 const EARLY_MS = 10 * 60 * 1000;
 const NPM = "@ai-sdk/openai-compatible";
 const DEFAULT_QUOTA_TTL_MS = 60_000;
@@ -76,20 +79,177 @@ export function optionEnabled(magpie, options, key, fallback = false) {
 }
 
 /** The browser method needs a Chromium and, on Linux, a display. */
-function browserAvailable() {
+function browserAvailable(browserPath) {
   if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) return false;
   try {
-    return browserCandidates().length > 0;
+    return browserCandidates(browserPath).length > 0;
   } catch {
     return false;
   }
 }
 
+const providerBaseURL = (value, fallback) =>
+  typeof value === "string" && value.trim() ? value.trim().replace(/\/+$/, "") : fallback;
+
+const logger = (client, providerID) => (level, message) => {
+  try {
+    client?.app?.log?.({ body: { service: providerID, level, message: cleanDetail(message) } });
+  } catch {
+    /* logging is best effort */
+  }
+};
+
+async function apiKeyOf(auth) {
+  if (!auth) return "";
+  const raw = auth.type === "api" ? (auth.key ?? "") : (auth.apiKey ?? "");
+  if (!raw) return "";
+  if (String(raw).startsWith("dpapi:")) return unseal(raw);
+  return normalizeApiKey(raw);
+}
+
+function apiKeyMethod({ label, message, baseURL, log, requireCatalog = false }) {
+  return {
+    type: "api",
+    label,
+    keyless: true,
+    prompts: [
+      {
+        type: "password",
+        key: "apiKey",
+        message,
+        placeholder: "sk-...",
+        validate: (v) => (normalizeApiKey(v) ? undefined : "API key is required"),
+      },
+    ],
+    authorize(inputs) {
+      return authorizeApiKey(inputs?.apiKey, { baseURL, log, requireCatalog });
+    },
+  };
+}
+
+async function authorizeApiKey(input, { baseURL, log, requireCatalog = false }) {
+  const apiKey = normalizeApiKey(input);
+  if (!apiKey) return { type: "failed", error: "API key is required" };
+  if (requireCatalog && !/^sk-[A-Za-z0-9_-]+$/.test(apiKey)) {
+    return { type: "failed", error: "Paste the API key starting with sk- from the SenseNova AI console." };
+  }
+  const unavailable = { type: "failed", error: "Could not verify the SenseNova AI API key; try again." };
+  try {
+    if (!(await probeApiKey(apiKey, baseURL, { requireCatalog })) && requireCatalog) return unavailable;
+  } catch (e) {
+    if (e?.status === 401 || e?.status === 403) return { type: "failed", error: cleanDetail(e?.message ?? e) };
+    if (requireCatalog) return unavailable;
+    log("warn", `sensenova: API key probe did not finish (${e?.message ?? e})`);
+  }
+  return {
+    type: "success",
+    key: await seal(apiKey, { log }),
+    metadata: { apiKey: undefined, email: `key:${keyFingerprint(apiKey)}` },
+  };
+}
+
+export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
+  const baseURL = providerBaseURL(options.baseURL, AI_BASE_URL);
+  const log = logger(client, AI_PROVIDER_ID);
+  const catalog = createCatalog({ baseURL });
+  const browserPath = typeof options.browser === "string" ? options.browser.trim() || undefined : undefined;
+  const loginTimeoutMs = Number(options.loginTimeoutMs);
+
+  return {
+    config: async (cfg) => {
+      cfg.provider ??= {};
+      const provider = (cfg.provider[AI_PROVIDER_ID] ??= {});
+      provider.name ??= "SenseNova AI";
+      provider.npm ??= PROTOCOLS.chat.npm;
+      provider.api ??= baseURL;
+      provider.models ??= {};
+    },
+    provider: {
+      id: AI_PROVIDER_ID,
+      async models(provider, { auth } = {}) {
+        const declared = provider?.models ?? {};
+        if (!auth) return declared;
+        if (auth.type !== "api") return {};
+        try {
+          const apiKey = await apiKeyOf(auth);
+          if (!apiKey) return {};
+          const rows = await catalog.raw(apiKey);
+          return Object.fromEntries(
+            rows
+              .filter((row) => typeof row.id === "string" && row.id &&
+                (!Array.isArray(row.output_modalities) || row.output_modalities.includes("text")))
+              .map((row) => [row.id, modelOf({ ...row, context: row.context_length, output: row.max_output_length })]),
+          );
+        } catch (e) {
+          if (e?.status === 401 || e?.status === 403) return {};
+          log("warn", `sensenova-ai: keeping the declared models (${e?.message ?? e})`);
+          return fellBack(declared);
+        }
+      },
+    },
+    auth: {
+      provider: AI_PROVIDER_ID,
+      methods: [
+        {
+          type: "oauth",
+          label: "Browser sign-in (remote, paste an API key)",
+          authorize() {
+            return {
+              url: `${AI_CONSOLE_ORIGIN}/console/keys`,
+              instructions: "Sign in to SenseNova AI with GitHub or Google, then open Console → API Keys. Create a key and paste the sk- value here. Do not paste a login URL, password, or session token.",
+              method: "code",
+              callback(input) {
+                return authorizeApiKey(input, { baseURL, log, requireCatalog: true });
+              },
+            };
+          },
+        },
+        ...(browserAvailable(browserPath) ? [{
+          type: "oauth",
+          label: "Local browser sign-in (creates an API key)",
+          async authorize() {
+            const session = await startConsoleSignIn({
+              origin: AI_CONSOLE_ORIGIN,
+              browserPath,
+              timeoutMs: Number.isFinite(loginTimeoutMs) && loginTimeoutMs > 0 ? loginTimeoutMs : DEFAULT_LOGIN_TIMEOUT_MS,
+              log: (message) => log("info", `sensenova-ai: ${message}`),
+            });
+            return {
+              url: "",
+              opened: true,
+              instructions: "In the browser window, sign in with GitHub or Google. The plugin creates a magpie-* API key on your SenseNova AI account.",
+              method: "auto",
+              callback: () => completeAISignIn(session, { log }),
+            };
+          },
+        }] : []),
+        apiKeyMethod({
+          label: "API key",
+          message: "SenseNova AI API key (platform.sensenova.ai → API Keys)",
+          baseURL,
+          log,
+          requireCatalog: true,
+        }),
+      ],
+      async loader(getAuth) {
+        const auth = await getAuth();
+        if (auth?.type !== "api") return {};
+        const apiKey = await apiKeyOf(auth);
+        return apiKey ? { baseURL, apiKey } : {};
+      },
+      async usage(getAuth) {
+        if ((await getAuth())?.type !== "api") return { error: "Not signed in." };
+        return {
+          error: `SenseNova AI API keys cannot read the balance. Check your points in the console: ${AI_CONSOLE_ORIGIN}/console`,
+          signIn: "kept",
+        };
+      },
+    },
+  };
+}
+
 export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {}) {
-  const baseURL =
-    typeof options.baseURL === "string" && options.baseURL.trim()
-      ? options.baseURL.trim().replace(/\/+$/, "")
-      : ENDPOINTS.api;
+  const baseURL = providerBaseURL(options.baseURL, ENDPOINTS.api);
   const browserPath = typeof options.browser === "string" && options.browser.trim() ? options.browser.trim() : undefined;
   const quotaTtlMs =
     Number.isFinite(Number(options.quotaTtlMs)) && Number(options.quotaTtlMs) > 0
@@ -109,24 +269,10 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
   const quotaCache = new Map(); // sealed access -> { at, value }
   const planCache = new Map(); // sealed access -> { at, ids }
 
-  const log = (level, message) => {
-    try {
-      client?.app?.log?.({ body: { service: PROVIDER_ID, level, message: cleanDetail(message) } });
-    } catch {
-      /* logging is best effort */
-    }
-  };
+  const log = logger(client, PROVIDER_ID);
 
   const pruneOn = () => optionEnabled(magpie, options, "prune_old_keys", false);
   const createKeyOn = () => optionEnabled(magpie, options, "create_key", true);
-
-  const apiKeyOf = async (auth) => {
-    if (!auth) return "";
-    const raw = auth.type === "api" ? (auth.key ?? "") : (auth.apiKey ?? "");
-    if (!raw) return "";
-    if (String(raw).startsWith("dpapi:")) return unseal(raw);
-    return normalizeApiKey(raw);
-  };
 
   const refreshTokensFor = (auth, refreshToken) =>
     auth?.tokenHost === "browser" ? refreshTokens(refreshToken) : refreshPasswordTokens(refreshToken);
@@ -516,35 +662,12 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
             };
           },
         },
-        {
-          type: "api",
+        apiKeyMethod({
           label: "API key only (models, no credit pools)",
-          keyless: true,
-          prompts: [
-            {
-              type: "password",
-              key: "apiKey",
-              message: "Token Plan API key (console → API Keys)",
-              placeholder: "sk-...",
-              validate: (v) => (normalizeApiKey(v) ? undefined : "API key is required"),
-            },
-          ],
-          async authorize(inputs) {
-            const apiKey = normalizeApiKey(inputs?.apiKey);
-            if (!apiKey) return { type: "failed", error: "API key is required" };
-            try {
-              await probeApiKey(apiKey, baseURL);
-            } catch (e) {
-              if (e?.status === 401 || e?.status === 403) return { type: "failed", error: cleanDetail(e?.message ?? e) };
-              log("warn", `sensenova: API key probe did not finish (${e?.message ?? e})`);
-            }
-            return {
-              type: "success",
-              key: await seal(apiKey, { log }),
-              metadata: { apiKey: undefined, email: `key:${keyFingerprint(apiKey)}` },
-            };
-          },
-        },
+          message: "Token Plan API key (console → API Keys)",
+          baseURL,
+          log,
+        }),
       ],
 
       async loader(getAuth) {

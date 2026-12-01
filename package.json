@@ -1,7 +1,7 @@
 {
   "name": "@magpie-community/opencode-sensenova-auth",
-  "version": "0.2.6",
-  "description": "SenseNova (SenseTime 日日新) Token Plan in OpenCode and magpie: browser or password sign-in for the credit pools, windows and grants, plus the plan's models through a Token Plan API key",
+  "version": "0.3.0",
+  "description": "SenseNova Token Plan for mainland China and SenseNova AI for international API keys, in OpenCode and Magpie",
   "type": "module",
   "main": "./opencode.mjs",
   "exports": {
@@ -29,8 +29,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/magpie-community/plugins.git",
-    "directory": "packages/sensenova"
+    "url": "git+https://github.com/asterwyx/magpie-sensenova.git"
   },
   "magpie": {
     "maxConcurrency": 1

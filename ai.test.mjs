@@ -1,0 +1,180 @@
+import "./nonet.mjs"
+import { afterEach, expect, test } from "bun:test"
+import { SenseNovaAIAuthPlugin, SenseNovaAuthPlugin } from "./opencode.mjs"
+import { fakeSenseNova, json } from "./fake.mjs"
+import { AI_CONSOLE_ORIGIN, completeAISignIn } from "./lib/ai.mjs"
+import { readConsoleAccessToken } from "./lib/browser.mjs"
+
+let server
+afterEach(() => server?.close())
+
+test("OpenCode exposes separate international and mainland providers", async () => {
+  const international = await SenseNovaAIAuthPlugin({}, { browser: "/dev/null/nonexistent-chromium" })
+  const mainland = await SenseNovaAuthPlugin()
+  const cfg = {}
+  await international.config(cfg)
+  await mainland.config(cfg)
+  expect(cfg.provider["sensenova-ai"]).toEqual({
+    name: "SenseNova AI",
+    api: "https://token.sensenova.ai/v1",
+    npm: "@ai-sdk/openai-compatible",
+    models: {},
+  })
+  expect(cfg.provider["sensenova-token-plan"].api).toBe("https://token.sensenova.cn/v1")
+  expect(international.provider.id).toBe(international.auth.provider)
+  expect(international.auth.methods.map((method) => method.type)).toEqual(["oauth", "api"])
+  expect(international.auth.methods[0].label).toContain("remote")
+  expect(typeof international.auth.usage).toBe("function")
+  expect(international.auth.refresh).toBeUndefined()
+})
+
+test("remote browser sign-in opens the official key page without launching Chromium", async () => {
+  server = fakeSenseNova()
+  const baseURL = `${server.origin}/v1`
+  server.route("GET /v1/models", (request) => {
+    expect(request.headers.get("authorization")).toBe("Bearer sk-remote")
+    return json({ data: [] })
+  })
+  const plugin = await SenseNovaAIAuthPlugin({}, { baseURL, browser: "/dev/null/nonexistent-chromium" })
+  const signIn = await plugin.auth.methods[0].authorize()
+  expect(signIn.url).toBe(`${AI_CONSOLE_ORIGIN}/console/keys`)
+  expect(signIn.opened).toBeUndefined()
+  expect(signIn.method).toBe("code")
+  const result = await signIn.callback(" sk-remote ")
+  expect(result.type).toBe("success")
+  expect(await plugin.auth.loader(() => ({ type: "api", key: result.key }))).toEqual({ baseURL, apiKey: "sk-remote" })
+  expect(server.seen).toHaveLength(1)
+})
+
+test("remote browser sign-in rejects a callback URL and unverified keys", async () => {
+  server = fakeSenseNova()
+  server.route("GET /v1/models", (request) => json({}, request.headers.get("authorization") === "Bearer sk-invalid" ? 401 : 503))
+  const plugin = await SenseNovaAIAuthPlugin({}, { baseURL: `${server.origin}/v1` })
+  const { callback } = await plugin.auth.methods[0].authorize()
+  expect(await callback(`${AI_CONSOLE_ORIGIN}/?code=not-a-key`)).toMatchObject({ type: "failed" })
+  expect(server.seen).toHaveLength(0)
+  expect(await callback("sk-invalid")).toEqual({ type: "failed", error: "API key refused (HTTP 401)" })
+  expect(await callback("sk-unverified")).toEqual({ type: "failed", error: "Could not verify the SenseNova AI API key; try again." })
+  expect(server.seen).toHaveLength(2)
+})
+
+test("an international API key can sign in, list models and call chat completions", async () => {
+  server = fakeSenseNova()
+  const baseURL = `${server.origin}/v1`
+  server.route("GET /v1/models", (request) => {
+    expect(request.headers.get("authorization")).toBe("Bearer sk-international")
+    return json({ data: [
+      { id: "sensenova-6.8-flash", context_length: 1048576, max_output_length: 131072, input_modalities: ["text", "image"], output_modalities: ["text"], businesses: ["tokenplan", "metered"] },
+      { id: "sensenova-u1.6-lite", output_modalities: ["image"] },
+    ] })
+  })
+  server.route("POST /v1/chat/completions", (request) => {
+    expect(request.headers.get("authorization")).toBe("Bearer sk-international")
+    expect(request.json.model).toBe("sensenova-6.8-flash")
+    return json({ choices: [{ message: { role: "assistant", content: "Hello" } }] })
+  })
+  const plugin = await SenseNovaAIAuthPlugin({}, { baseURL: `${baseURL}/` })
+  const result = await plugin.auth.methods.find((method) => method.type === "api").authorize({ apiKey: " Bearer sk-international " })
+  expect(result.type).toBe("success")
+  const auth = { type: "api", key: result.key }
+  const loader = await plugin.auth.loader(() => auth)
+  expect(loader).toEqual({ baseURL, apiKey: "sk-international" })
+  const models = await plugin.provider.models({}, { auth })
+  expect(Object.keys(models)).toEqual(["sensenova-6.8-flash"])
+  expect(models["sensenova-6.8-flash"].limit).toEqual({ context: 1048576, output: 131072 })
+  expect(models["sensenova-6.8-flash"].capabilities.input.image).toBe(true)
+  const reply = await fetch(`${loader.baseURL}/chat/completions`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${loader.apiKey}`, "content-type": "application/json" },
+    body: JSON.stringify({ model: models["sensenova-6.8-flash"].id, messages: [{ role: "user", content: "Hi" }] }),
+  })
+  expect((await reply.json()).choices[0].message.content).toBe("Hello")
+  expect(server.seen.map((request) => request.path)).toEqual(["/v1/models", "/v1/models", "/v1/chat/completions"])
+})
+
+test("direct API key sign-in requires an authentic catalogue response", async () => {
+  server = fakeSenseNova()
+  server.route("GET /v1/models", (request) => request.headers.get("authorization") === "Bearer sk-html"
+    ? new Response("<html>Proxy sign-in</html>", { headers: { "content-type": "text/html" } })
+    : json({}, 503))
+  const plugin = await SenseNovaAIAuthPlugin({}, { baseURL: `${server.origin}/v1` })
+  const method = plugin.auth.methods.find((entry) => entry.type === "api")
+  expect(await method.authorize({ apiKey: "not-an-api-key" })).toMatchObject({ type: "failed" })
+  expect(server.seen).toHaveLength(0)
+  expect(await method.authorize({ apiKey: "sk-html" })).toMatchObject({ type: "failed" })
+  expect(await method.authorize({ apiKey: "sk-unverified" })).toMatchObject({ type: "failed" })
+  expect(server.seen).toHaveLength(2)
+})
+
+test("balance lookup does not send inference credentials to console endpoints", async () => {
+  server = fakeSenseNova()
+  const plugin = await SenseNovaAIAuthPlugin({}, { baseURL: `${server.origin}/v1` })
+  const result = await plugin.auth.usage(() => ({ type: "api", key: "sk-inference-only" }))
+  expect(result.error).toContain(`${AI_CONSOLE_ORIGIN}/console`)
+  expect(result.signIn).toBe("kept")
+  expect(result.balance).toBeUndefined()
+  expect(server.seen).toHaveLength(0)
+})
+
+test("a refused international key does not list configured models", async () => {
+  server = fakeSenseNova()
+  server.route("GET /v1/models", () => json({ error: "Authorization Not Found" }, 401))
+  const plugin = await SenseNovaAIAuthPlugin({}, { baseURL: `${server.origin}/v1` })
+  const auth = { type: "api", key: "sk-refused" }
+  expect(await plugin.auth.methods.find((method) => method.type === "api").authorize({ apiKey: auth.key })).toEqual({
+    type: "failed",
+    error: "API key refused (HTTP 401)",
+  })
+  expect(await plugin.provider.models({ models: { pinned: {} } }, { auth })).toEqual({})
+})
+
+test("web login reads storage only for the exact international top-level origin", async () => {
+  let origin = "https://accounts.google.com"
+  let reads = 0
+  const cdp = {
+    async send(method, params) {
+      if (method === "Page.getFrameTree") return { frameTree: { frame: { securityOrigin: origin } } }
+      expect(method).toBe("DOMStorage.getDOMStorageItems")
+      expect(params.storageId).toEqual({ securityOrigin: AI_CONSOLE_ORIGIN, isLocalStorage: true })
+      reads++
+      return { entries: [["access_token", "console-token"]] }
+    },
+  }
+  expect(await readConsoleAccessToken(cdp, AI_CONSOLE_ORIGIN)).toBe("")
+  origin = "https://platform.sensenova.ai.example.com"
+  expect(await readConsoleAccessToken(cdp, AI_CONSOLE_ORIGIN)).toBe("")
+  expect(reads).toBe(0)
+  origin = AI_CONSOLE_ORIGIN
+  expect(await readConsoleAccessToken(cdp, AI_CONSOLE_ORIGIN)).toBe("console-token")
+})
+
+test("browser sign-in creates a key at the international IAM and retains only that key", async () => {
+  let closed = 0
+  const session = { result: Promise.resolve("console-token"), close: async () => { closed++ } }
+  const result = await completeAISignIn(session, {
+    async fetchImpl(url, request) {
+      expect(url).toBe("https://iam.ms-sc-01.maoshanwangtechapi.com/iam/idp/v1/apiKeys")
+      expect(request.method).toBe("POST")
+      expect(request.headers.Authorization).toBe("Bearer console-token")
+      expect(request.redirect).toBe("error")
+      expect(JSON.parse(request.body).displayname).toStartWith("magpie-")
+      return json({ api_key_plain: "sk-from-browser", api_key: "sk-*****" })
+    },
+  })
+  expect(result.type).toBe("success")
+  expect(JSON.stringify(result)).not.toContain("console-token")
+  const plugin = await SenseNovaAIAuthPlugin()
+  expect(await plugin.auth.loader(() => ({ type: "api", key: result.key }))).toEqual({
+    baseURL: "https://token.sensenova.ai/v1",
+    apiKey: "sk-from-browser",
+  })
+  expect(closed).toBe(1)
+})
+
+test("a failed key creation still closes the login window", async () => {
+  let closed = 0
+  const session = { result: Promise.resolve("console-token"), close: async () => { closed++ } }
+  const result = await completeAISignIn(session, { fetchImpl: async () => json({}, 403) })
+  expect(result).toEqual({ type: "failed", error: "SenseNova AI could not create an API key (HTTP 403)" })
+  expect(closed).toBe(1)
+})

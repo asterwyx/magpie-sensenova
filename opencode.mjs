@@ -2,4 +2,4 @@
 // load them: its plugin functions and nothing else (1.x refuses a
 // package whose exports include anything but plugins). OpenCode 2.x
 // loads opencode2.mjs, which runs these.
-export { SenseNovaAuthPlugin } from "./index.mjs"
+export { SenseNovaAuthPlugin, SenseNovaAIAuthPlugin } from "./index.mjs"

@@ -12,7 +12,8 @@
     "opencode.mjs",
     "opencode2.mjs",
     "lib/",
-    "README.md"
+    "README.md",
+    "registry.json"
   ],
   "keywords": [
     "opencode",
@@ -27,9 +28,13 @@
     "glm"
   ],
   "license": "MIT",
+  "homepage": "https://github.com/asterwyx/magpie-sensenova#readme",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/asterwyx/magpie-sensenova.git"
+  },
+  "bugs": {
+    "url": "https://github.com/asterwyx/magpie-sensenova/issues"
   },
   "magpie": {
     "maxConcurrency": 1

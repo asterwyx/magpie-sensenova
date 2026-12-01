@@ -13,13 +13,28 @@ SenseNova（商汤日日新）**Token Plan** 的积分额度与模型，接进 O
 
 国际站使用独立 provider `sensenova-ai`（**SenseNova AI**）：
 
-- **Browser sign-in (remote, paste an API key)**：适用于集群、容器和远程服务器。用自己的浏览器打开国际站，在控制台创建 Key 后粘贴到 Magpie 的输入框。服务器无需 Chromium 或图形会话；不要粘贴回调地址、密码或网页登录令牌。
-- **Local browser sign-in**：仅在插件宿主有 Chrome 或 Edge 和图形会话时显示。在临时浏览器窗口通过 GitHub 或 Google 登录后，插件创建一个 `magpie-*` API Key，不复用或删除已有 Key；同时保存本次控制台登录的访问令牌，只用于读取积分池，不保存刷新令牌。
+- **Console token (remote sign-in)**：适用于集群、容器和远程服务器。在**你自己的浏览器**打开国际站并登录，从开发者工具取得控制台的 `access_token` 后粘贴到 Magpie。插件用这个令牌验证并读取积分池，同时在账号上创建一个 `magpie-*` API Key 供模型调用；令牌只用于读取积分池，不保存刷新令牌。
+- **Browser sign-in (remote, paste an API key)**：只用模型、不读额度。用自己的浏览器打开国际站，在控制台创建 Key 后粘贴到 Magpie 的输入框。服务器无需 Chromium 或图形会话；不要粘贴回调地址、密码或网页登录令牌。
+- **Local browser sign-in**：仅在 **Magpie 自己运行在有 Chrome 或 Edge 和图形会话的机器上**时显示。在临时浏览器窗口通过 GitHub 或 Google 登录后，插件创建一个 `magpie-*` API Key，不复用或删除已有 Key；同时保存本次控制台登录的访问令牌，只用于读取积分池，不保存刷新令牌。Magpie 在集群或容器里时该方式不会出现：它打开的是宿主机的浏览器，不是访问 Magpie 的那台机器上的浏览器。
 - **API key**：粘贴在[国际站控制台](https://platform.sensenova.ai/console/keys)创建的 `sk-` Key。插件先确认 `/models` 返回模型目录，验证成功后才保存 Key。
 
 国际站登录页未提供独立账号密码入口，因此不提供国内站的无头密码登录。插件通过
 `https://token.sensenova.ai/v1` 动态读取支持文本输出的模型并调用 Chat Completions。
-国际站的额度接口只接受控制台登录令牌：本地浏览器登录保存的令牌可以读取积分池；粘贴 API Key 的方式没有这个令牌，仍需在[官方控制台概览](https://platform.sensenova.ai/console)查看积分余额。
+国际站的额度接口只接受控制台登录令牌：本地浏览器登录和 `Console token (remote sign-in)`
+保存的令牌都可以读取积分池；只粘贴 API Key 的方式没有这个令牌，仍需在
+[官方控制台概览](https://platform.sensenova.ai/console)查看积分余额。
+
+控制台登录是 GitHub / Google OAuth，回调地址固定为 `https://platform.sensenova.ai`，
+授权码由控制台页面自己消费，因此没有可复制回来交换的授权码；国际站也不发刷新令牌。
+取得控制台令牌的步骤：
+
+1. 在你自己的浏览器打开 <https://platform.sensenova.ai/login>，用 GitHub 或 Google 登录。
+2. 按 F12 打开开发者工具，在 Console 里执行 `copy(localStorage.access_token)`；
+   或打开 Application → Local Storage → `https://platform.sensenova.ai`，复制
+   `access_token` 的值。
+3. 回到 Magpie，选择 **Console token (remote sign-in)**，粘贴这个值。
+
+令牌会随控制台会话过期；过期后 Magpie 会提示重新登录，重新执行上面的步骤即可。
 国内站仍使用
 `sensenova-token-plan`。参见[国际站 API 文档](https://platform.sensenova.ai/docs)。
 
@@ -45,7 +60,8 @@ SenseNova（商汤日日新）**Token Plan** 的积分额度与模型，接进 O
 
 ## 额度
 
-国内站与国际站的本地浏览器登录都读 `GET /lite/console/v1/tokenplan/pool-usage`，把每个积分池的
+国内站与 `sensenova-ai` 的控制台登录（本地浏览器或远程粘贴控制台令牌）都读
+`GET /lite/console/v1/tokenplan/pool-usage`，把每个积分池的
 `window_5h` / `window_7d` 显示成额度窗口，把 `grant_balance` 显示成卡片的
 **余额**——数字（magpie 自己的千分位格式）加「积分」，到期时间紧凑地跟在
 旁边（`· 11-04 到期`，跨年带年份）。到期是**积分的到期**，不是套餐的，所以
@@ -92,14 +108,21 @@ Windows 上 DPAPI 不可用时（漫游配置、损坏的 profile、没有用户
 
 ## English
 
-For **SenseNova AI** (`sensenova-ai`) on a remote server, choose **Browser sign-in
-(remote, paste an API key)**. Sign in on your own device, then create and paste a
-key from the [international console](https://platform.sensenova.ai/console/keys).
-On a desktop host, **Local browser sign-in** can create the key automatically.
+For **SenseNova AI** (`sensenova-ai`) on a remote server, choose **Console token
+(remote sign-in)**. Sign in at <https://platform.sensenova.ai/login> on your own
+device, then run `copy(localStorage.access_token)` in the browser's DevTools
+Console (or copy `access_token` under Application → Local Storage) and paste it
+into Magpie. The plugin checks the token, creates a `magpie-*` API key on the
+account for the models, and keeps the token only to read the credit pools; it
+does not keep a refresh token, so a token that expires is pasted again.
+**Browser sign-in (remote, paste an API key)** serves models without credits.
+On a desktop host, **Local browser sign-in** can create the key automatically;
+it is offered only where Magpie itself runs with a graphical session, so a
+Magpie in a cluster or container cannot use it.
 The provider uses `https://token.sensenova.ai/v1` for live chat models and
-OpenAI-compatible inference. Local browser sign-in also keeps that console
-session's access token, only to read the credit pools; pasted API keys have no
-console session, so view their balance in the
+OpenAI-compatible inference. Local browser sign-in and Console token sign-in
+also keep that console session's access token, only to read the credit pools;
+pasted API keys have no console session, so view their balance in the
 [official console overview](https://platform.sensenova.ai/console). Headless password sign-in is not supported.
 
 Unofficial. Three sign-in methods produce the same `sensenova-token-plan` account:

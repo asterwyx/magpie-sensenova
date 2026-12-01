@@ -150,10 +150,16 @@ async function authorizeApiKey(input, { baseURL, log, requireCatalog = false }) 
 
 export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
   const baseURL = providerBaseURL(options.baseURL, AI_BASE_URL);
+  const consoleOrigin = providerBaseURL(options.consoleOrigin, AI_CONSOLE_ORIGIN);
   const log = logger(client, AI_PROVIDER_ID);
   const catalog = createCatalog({ baseURL });
   const browserPath = typeof options.browser === "string" ? options.browser.trim() || undefined : undefined;
   const loginTimeoutMs = Number(options.loginTimeoutMs);
+  const quotaTtlMs =
+    Number.isFinite(Number(options.quotaTtlMs)) && Number(options.quotaTtlMs) > 0
+      ? Number(options.quotaTtlMs)
+      : DEFAULT_QUOTA_TTL_MS;
+  const quotaCache = new Map(); // console origin + sealed access -> { at, value }
 
   return {
     config: async (cfg) => {
@@ -195,7 +201,7 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
           label: "Browser sign-in (remote, paste an API key)",
           authorize() {
             return {
-              url: `${AI_CONSOLE_ORIGIN}/console/keys`,
+              url: `${consoleOrigin}/console/keys`,
               instructions: "Sign in to SenseNova AI with GitHub or Google, then open Console → API Keys. Create a key and paste the sk- value here. Do not paste a login URL, password, or session token.",
               method: "code",
               callback(input) {
@@ -209,7 +215,7 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
           label: "Local browser sign-in (creates an API key)",
           async authorize() {
             const session = await startConsoleSignIn({
-              origin: AI_CONSOLE_ORIGIN,
+              origin: consoleOrigin,
               browserPath,
               timeoutMs: Number.isFinite(loginTimeoutMs) && loginTimeoutMs > 0 ? loginTimeoutMs : DEFAULT_LOGIN_TIMEOUT_MS,
               log: (message) => log("info", `sensenova-ai: ${message}`),
@@ -217,7 +223,7 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
             return {
               url: "",
               opened: true,
-              instructions: "In the browser window, sign in with GitHub or Google. The plugin creates a magpie-* API key on your SenseNova AI account.",
+              instructions: "In the browser window, sign in with GitHub or Google. The plugin creates a magpie-* API key on your SenseNova AI account and keeps that console session to read your credit pools.",
               method: "auto",
               callback: () => completeAISignIn(session, { log }),
             };
@@ -238,11 +244,40 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
         return apiKey ? { baseURL, apiKey } : {};
       },
       async usage(getAuth) {
-        if ((await getAuth())?.type !== "api") return { error: "Not signed in." };
-        return {
-          error: `SenseNova AI API keys cannot read the balance. Check your points in the console: ${AI_CONSOLE_ORIGIN}/console`,
-          signIn: "kept",
-        };
+        const auth = await getAuth();
+        if (auth?.type !== "api") return { error: "Not signed in." };
+        if (!auth.access) {
+          return {
+            error: `SenseNova AI API keys cannot read the balance. Sign in again with Local browser sign-in to show credits here, or check your points in the console: ${consoleOrigin}/console`,
+            signIn: "kept",
+          };
+        }
+        const cacheKey = `${consoleOrigin}\n${auth.access}`;
+        const hit = quotaCache.get(cacheKey);
+        if (hit && Date.now() - hit.at < quotaTtlMs) return hit.value;
+        let access = "";
+        try {
+          access = await unseal(auth.access);
+        } catch (e) {
+          return { error: cleanDetail(e?.message ?? e), signIn: "expired" };
+        }
+        try {
+          const value = toUsage(await fetchPoolUsage(access, { origin: consoleOrigin }), {
+            username: auth.username || auth.accountId || "",
+          });
+          const result = { ...value, user: auth.username || auth.accountId || value.user || AI_PROVIDER_ID };
+          quotaCache.set(cacheKey, { at: Date.now(), value: result });
+          if (quotaCache.size > 8) quotaCache.clear();
+          return result;
+        } catch (e) {
+          if (e?.status === 401 || e?.status === 403) {
+            return {
+              error: "The SenseNova AI console session has expired; sign in again with Local browser sign-in to read credits.",
+              signIn: "expired",
+            };
+          }
+          return { error: cleanDetail(e?.message ?? e), signIn: "kept" };
+        }
       },
     },
   };

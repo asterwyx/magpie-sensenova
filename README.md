@@ -14,12 +14,12 @@ SenseNova（商汤日日新）**Token Plan** 的积分额度与模型，接进 O
 国际站使用独立 provider `sensenova-ai`（**SenseNova AI**）：
 
 - **Browser sign-in (remote, paste an API key)**：适用于集群、容器和远程服务器。用自己的浏览器打开国际站，在控制台创建 Key 后粘贴到 Magpie 的输入框。服务器无需 Chromium 或图形会话；不要粘贴回调地址、密码或网页登录令牌。
-- **Local browser sign-in**：仅在插件宿主有 Chrome 或 Edge 和图形会话时显示。在临时浏览器窗口通过 GitHub 或 Google 登录后，插件创建一个 `magpie-*` API Key，不复用或删除已有 Key；只保存新 Key，不保存网页登录令牌。
+- **Local browser sign-in**：仅在插件宿主有 Chrome 或 Edge 和图形会话时显示。在临时浏览器窗口通过 GitHub 或 Google 登录后，插件创建一个 `magpie-*` API Key，不复用或删除已有 Key；同时保存本次控制台登录的访问令牌，只用于读取积分池，不保存刷新令牌。
 - **API key**：粘贴在[国际站控制台](https://platform.sensenova.ai/console/keys)创建的 `sk-` Key。插件先确认 `/models` 返回模型目录，验证成功后才保存 Key。
 
 国际站登录页未提供独立账号密码入口，因此不提供国内站的无头密码登录。插件通过
 `https://token.sensenova.ai/v1` 动态读取支持文本输出的模型并调用 Chat Completions。
-国际站的额度接口不接受推理 API Key；请在[官方控制台概览](https://platform.sensenova.ai/console)登录后查看积分余额。
+国际站的额度接口只接受控制台登录令牌：本地浏览器登录保存的令牌可以读取积分池；粘贴 API Key 的方式没有这个令牌，仍需在[官方控制台概览](https://platform.sensenova.ai/console)查看积分余额。
 国内站仍使用
 `sensenova-token-plan`。参见[国际站 API 文档](https://platform.sensenova.ai/docs)。
 
@@ -45,7 +45,7 @@ SenseNova（商汤日日新）**Token Plan** 的积分额度与模型，接进 O
 
 ## 额度
 
-读 `GET /lite/console/v1/tokenplan/pool-usage`，把每个积分池的
+国内站与国际站的本地浏览器登录都读 `GET /lite/console/v1/tokenplan/pool-usage`，把每个积分池的
 `window_5h` / `window_7d` 显示成额度窗口，把 `grant_balance` 显示成卡片的
 **余额**——数字（magpie 自己的千分位格式）加「积分」，到期时间紧凑地跟在
 旁边（`· 11-04 到期`，跨年带年份）。到期是**积分的到期**，不是套餐的，所以
@@ -97,7 +97,9 @@ For **SenseNova AI** (`sensenova-ai`) on a remote server, choose **Browser sign-
 key from the [international console](https://platform.sensenova.ai/console/keys).
 On a desktop host, **Local browser sign-in** can create the key automatically.
 The provider uses `https://token.sensenova.ai/v1` for live chat models and
-OpenAI-compatible inference. API keys cannot read credits; view your balance in the
+OpenAI-compatible inference. Local browser sign-in also keeps that console
+session's access token, only to read the credit pools; pasted API keys have no
+console session, so view their balance in the
 [official console overview](https://platform.sensenova.ai/console). Headless password sign-in is not supported.
 
 Unofficial. Three sign-in methods produce the same `sensenova-token-plan` account:

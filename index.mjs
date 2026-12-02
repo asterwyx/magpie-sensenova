@@ -607,20 +607,20 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
       options: [
         {
           key: "create_key",
-          label: "Create an API key on browser sign-in",
+          label: "Create an API key on sign-in",
           labels: {
-            zh: "浏览器登录时自动创建 API Key",
-            "zh-TW": "瀏覽器登入時自動建立 API Key",
-            ja: "ブラウザーサインイン時に API Key を自動作成",
-            de: "Bei Browser-Anmeldung automatisch einen API Key erstellen",
+            zh: "登录时自动创建 API Key",
+            "zh-TW": "登入時自動建立 API Key",
+            ja: "サインイン時に API Key を自動作成",
+            de: "Bei Anmeldung automatisch einen API Key erstellen",
           },
           description:
-            "After a browser sign-in, create a Token Plan API key on the account if this machine has none to reuse.",
+            "After a browser or account-password sign-in, create a Token Plan API key on the account if this machine has none to reuse.",
           descriptions: {
-            zh: "浏览器登录后，如果这台机器上没有可复用的 Key，就在账号里创建一个。",
-            "zh-TW": "瀏覽器登入後，如果這台機器上沒有可重用的 Key，就在帳號裡建立一個。",
-            ja: "ブラウザーでサインインした後、このマシンに再利用できる Key がなければ、アカウントに 1 つ作成します。",
-            de: "Wenn dieser Rechner nach der Browser-Anmeldung keinen wiederverwendbaren Key hat, wird einer auf dem Konto erstellt.",
+            zh: "浏览器或账号密码登录后，如果这台机器上没有可复用的 Key，就在账号里创建一个。",
+            "zh-TW": "瀏覽器或帳號密碼登入後，如果這台機器上沒有可重用的 Key，就在帳號裡建立一個。",
+            ja: "ブラウザーまたはアカウントパスワードでサインインした後、このマシンに再利用できる Key がなければ、アカウントに 1 つ作成します。",
+            de: "Wenn dieser Rechner nach einer Browser- oder Passwort-Anmeldung keinen wiederverwendbaren Key hat, wird einer auf dem Konto erstellt.",
           },
           default: true,
         },
@@ -740,7 +740,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
             {
               type: "password",
               key: "apiKey",
-              message: "A Token Plan API key (optional; the browser method creates one for you)",
+              message: "A Token Plan API key (optional; leave blank to reuse or create one on this account)",
               placeholder: "sk-...",
               validate: (v) => {
                 const s = String(v ?? "").trim();
@@ -769,6 +769,11 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
                       }
                     }
                   }
+                  const apiKey =
+                    apiKeyInput ||
+                    (createKeyOn()
+                      ? await ensureKey(t.access, username, { baseURL, prune: pruneOn(), log })
+                      : "");
                   return {
                     type: "success",
                     accountId: username,
@@ -777,7 +782,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
                     access: await seal(t.access, { log }),
                     refresh: await seal(t.refresh, { log }),
                     expires: t.expires,
-                    ...(apiKeyInput ? { apiKey: await seal(apiKeyInput, { log }) } : {}),
+                    ...(apiKey ? { apiKey: await seal(apiKey, { log }) } : {}),
                     tokenHost: "password",
                   };
                 } catch (e) {

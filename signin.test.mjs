@@ -82,6 +82,48 @@ test("a password is sealed into a JWE and the tokens come back", async () => {
   expect(await unseal(out.apiKey)).toBe("sk-abc")
 })
 
+test("a password sign-in with no API key creates one and lists the plan's models", async () => {
+  // leaving the optional key blank used to sign in for quota only: the account
+  // had no key, so models() listed nothing. The password walk now reuses or
+  // creates a magpie-* key exactly like the browser sign-in does.
+  f = fakeSenseNova()
+  f.route("GET " + JWKS_PATH, () => json(jwksOf()))
+  f.route("GET " + AUTH_PATH, (r) => authRedirect(r))
+  f.route("POST " + IAM_PATH, (r) => iamAccept(r))
+  f.route("POST " + TOKEN_PATH, () =>
+    json({ access_token: "jwt-123", refresh_token: "r-123", expires_in: 10800 }))
+  f.route("GET /lite/console/v1/metered/api-keys", () => json({ api_keys: [], total_count: 0 }))
+  f.route("POST /lite/console/v1/metered/api-keys", (r) => {
+    expect(r.json?.key_type).toBe("API_KEY_TYPE_TOKEN_PLAN")
+    expect(String(r.json?.displayname ?? "")).toStartWith("magpie-")
+    return json({ id: "k-1", api_key_plain: "sk-new" })
+  })
+  f.route("GET /models", () =>
+    json({
+      data: [
+        {
+          id: "glm-5.2",
+          name: "glm-5.2",
+          context_length: 1048576,
+          max_output_length: 131072,
+          input_modalities: ["text"],
+          output_modalities: ["text"],
+          supported_features: ["tools", "reasoning"],
+        },
+      ],
+    }))
+  f.route("GET /lite/console/v1/tokenplan/pool-usage", () =>
+    json({ pools: [{ name: "通用积分池", model_ids: ["glm-5.2"] }] }))
+
+  const p = await SenseNovaAuthPlugin({ client: { auth: { set: async () => {} } } })
+  const out = await p.auth.methods[1].authorize({ username: "u", password: "secret", apiKey: "" }).callback()
+  expect(out.type).toBe("success")
+  expect(await unseal(out.apiKey)).toBe("sk-new")
+
+  const models = await p.provider.models({ id: "sensenova-token-plan", models: {} }, { auth: out })
+  expect(Object.keys(models)).toEqual(["glm-5.2"])
+})
+
 test("a password the platform refuses is a failed sign-in, its reason kept", async () => {
   f = fakeSenseNova()
   f.route("GET " + JWKS_PATH, () => json(jwksOf()))

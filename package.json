@@ -1,6 +1,6 @@
 {
   "name": "@magpie-community/opencode-sensenova-auth",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "description": "SenseNova Token Plan for mainland China and SenseNova AI for international API keys, in OpenCode and Magpie",
   "type": "module",
   "main": "./opencode.mjs",

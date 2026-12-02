@@ -84,9 +84,13 @@ test("the Token Plan can be declared on the Responses API", async () => {
   const provider = cfg.provider["sensenova-token-plan"]
   expect(provider.npm).toBe("@ai-sdk/openai")
   expect(provider.models["deepseek-flash"].modalities.input).toEqual(["text", "image"])
-  expect(provider.models["glm-5.2"].variants).toEqual({ none: { reasoningEffort: "none" } })
+  expect(provider.models["glm-5.2"].variants).toEqual({
+    none: { reasoningEffort: "none" },
+    low: { reasoningEffort: "low" },
+    high: { reasoningEffort: "high" },
+  })
   const models = await p.provider.models({ id: "sensenova-token-plan", models: {} }, { auth })
-  expect(models["glm-5.2"].variants).toEqual({ none: { reasoningEffort: "none" } })
+  expect(models["glm-5.2"].variants).toEqual(provider.models["glm-5.2"].variants)
 })
 
 test("a model the catalogue says doesn't reason gets no effort tiers", () => {

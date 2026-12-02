@@ -4,9 +4,27 @@ import { SenseNovaAIAuthPlugin, SenseNovaAuthPlugin } from "./opencode.mjs"
 import { fakeSenseNova, json, jwtOf } from "./fake.mjs"
 import { AI_CONSOLE_ORIGIN } from "./lib/ai.mjs"
 import { unseal } from "./lib/dpapi.mjs"
+import { MODELS_DEV_BASE_URL } from "./lib/models.mjs"
 
 let server
-afterEach(() => server?.close())
+let restoreFetch
+afterEach(() => {
+  restoreFetch?.()
+  restoreFetch = undefined
+  server?.close()
+})
+
+function serveModelsDev(payload) {
+  const fetch = globalThis.fetch
+  globalThis.fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+    if (url === `${MODELS_DEV_BASE_URL}/catalog.json`) return json(payload)
+    return fetch(input, init)
+  }
+  restoreFetch = () => {
+    globalThis.fetch = fetch
+  }
+}
 
 test("OpenCode exposes separate international and mainland providers", async () => {
   const international = await SenseNovaAIAuthPlugin()
@@ -54,9 +72,44 @@ test("the international provider can speak the Responses API", async () => {
   expect(cfg.provider["sensenova-ai"].npm).toBe("@ai-sdk/openai-compatible")
   const models = await plugin.provider.models({}, { auth: { type: "api", key: "sk-responses" } })
   expect(models["sensenova-6.8-flash-lite"].api.npm).toBe("@ai-sdk/openai")
-  expect(Object.keys(models["sensenova-6.8-flash-lite"].variants)).toEqual(["none", "low", "high"])
+  expect(Object.keys(models["sensenova-6.8-flash-lite"].variants)).toEqual(["none", "low", "medium", "high"])
   expect(models["sensenova-6.8-flash-lite"].variants.high).toEqual({ reasoningEffort: "high" })
   expect(models["sensenova-6.8-flash-lite"].also).toEqual(["@ai-sdk/openai-compatible", "@ai-sdk/anthropic"])
+})
+
+test("the international listing takes thinking tiers from models.dev", async () => {
+  server = fakeSenseNova()
+  server.route("GET /v1/models", () =>
+    json({ data: [
+      {
+        id: "sensenova-6.8-flash-lite",
+        context_length: 1048576,
+        max_output_length: 131072,
+        input_modalities: ["text", "image"],
+        output_modalities: ["text"],
+        supported_features: ["tools", "reasoning"],
+      },
+    ] }),
+  )
+  serveModelsDev({
+    providers: {
+      sensenova: {
+        models: {
+          "sensenova-6.8-flash-lite": {
+            reasoning_options: [{ type: "effort", values: ["none", "low", "medium", "high"] }],
+          },
+        },
+      },
+    },
+  })
+  const plugin = await SenseNovaAIAuthPlugin({}, { baseURL: `${server.origin}/v1` })
+  const models = await plugin.provider.models({}, { auth: { type: "api", key: "sk-international" } })
+  expect(models["sensenova-6.8-flash-lite"].variants).toEqual({
+    none: { reasoningEffort: "none" },
+    low: { reasoningEffort: "low" },
+    medium: { reasoningEffort: "medium" },
+    high: { reasoningEffort: "high" },
+  })
 })
 
 test("an international API key can sign in, list models and call chat completions", async () => {

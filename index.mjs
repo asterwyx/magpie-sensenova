@@ -42,6 +42,7 @@ import {
   catalogModels,
   chatModels,
   createCatalog,
+  createModelEfforts,
   fellBack,
   filterByPlan,
   modelOf,
@@ -187,6 +188,7 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
   const consoleOrigin = providerBaseURL(options.consoleOrigin, AI_CONSOLE_ORIGIN);
   const log = logger(client, AI_PROVIDER_ID);
   const catalog = createCatalog({ baseURL });
+  const modelEfforts = createModelEfforts();
   const accountNameOf = (auth) => auth?.username || auth?.accountId || auth?.metadata?.username || "";
   const quotaTtlMs =
     Number.isFinite(Number(options.quotaTtlMs)) && Number(options.quotaTtlMs) > 0
@@ -258,7 +260,7 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
         try {
           const apiKey = await apiKeyOf(auth);
           if (!apiKey) return {};
-          const rows = await catalog.raw(apiKey);
+          const [rows, efforts] = await Promise.all([catalog.raw(apiKey), modelEfforts.load()]);
           return Object.fromEntries(
             rows
               .filter((row) => typeof row.id === "string" && row.id &&
@@ -266,7 +268,12 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
               .map((row) => [
                 row.id,
                 modelOf(
-                  { ...row, context: row.context_length, output: row.max_output_length },
+                  {
+                    ...row,
+                    context: row.context_length,
+                    output: row.max_output_length,
+                    effortLevels: efforts.get(row.id),
+                  },
                   wireFor(AI_PROVIDER_ID, row.id, options),
                 ),
               ]),
@@ -383,6 +390,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
   const hostIsMagpie = Boolean(magpie);
 
   const catalog = createCatalog({ baseURL });
+  const modelEfforts = createModelEfforts();
   const quotaCache = new Map(); // sealed access -> { at, value }
   const planCache = new Map(); // sealed access -> { at, ids }
 
@@ -552,7 +560,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
           // the listing reads the catalogue raw: the live row is the authority
           // for what a model takes (curated knowledge stays in the bootstrap
           // config, where nothing live has answered yet)
-          const rawRows = await catalog.raw(apiKey);
+          const [rawRows, efforts] = await Promise.all([catalog.raw(apiKey), modelEfforts.load()]);
           const live = catalogModels(
             rawRows.map((r) => ({
               id: r.id,
@@ -582,6 +590,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
                   input_modalities: m.inputModalities,
                   supported_features: m.supportsTools ? ["tools"] : [],
                   reasoning: m.reasoning,
+                  effortLevels: efforts.get(m.id),
                 },
                 wireFor(PROVIDER_ID, m.id, options, { chat: (m.outputModalities ?? ["text"]).includes("text") }),
               ),

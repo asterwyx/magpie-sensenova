@@ -40,6 +40,7 @@ export function fakeSenseNova() {
   Object.assign(AI_ENDPOINTS, {
     keys: origin + "/iam/idp/v1/apiKeys",
     token: origin + "/oauth2/token",
+    users: origin + "/iam/idp/v1/users",
   })
   return {
     origin,

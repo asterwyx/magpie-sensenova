@@ -158,6 +158,7 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
   const consoleOrigin = providerBaseURL(options.consoleOrigin, AI_CONSOLE_ORIGIN);
   const log = logger(client, AI_PROVIDER_ID);
   const catalog = createCatalog({ baseURL });
+  const accountNameOf = (auth) => auth?.username || auth?.accountId || auth?.metadata?.username || "";
   const quotaTtlMs =
     Number.isFinite(Number(options.quotaTtlMs)) && Number(options.quotaTtlMs) > 0
       ? Number(options.quotaTtlMs)
@@ -189,11 +190,11 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
         };
       }
       const value = toUsage(await fetchPoolUsage(tokens.access_token, { origin: consoleOrigin }), {
-        username: auth.username || auth.accountId || "",
+        username: accountNameOf(auth),
       });
       const result = {
         ...value,
-        user: auth.username || auth.accountId || value.user || AI_PROVIDER_ID,
+        user: accountNameOf(auth) || value.user || AI_PROVIDER_ID,
         signIn: "renewed",
       };
       quotaCache.set(`${consoleOrigin}\n${nextAccess}`, { at: Date.now(), value: result });
@@ -309,9 +310,9 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
         }
         try {
           const value = toUsage(await fetchPoolUsage(access, { origin: consoleOrigin }), {
-            username: auth.username || auth.accountId || "",
+            username: accountNameOf(auth),
           });
-          const result = { ...value, user: auth.username || auth.accountId || value.user || AI_PROVIDER_ID };
+          const result = { ...value, user: accountNameOf(auth) || value.user || AI_PROVIDER_ID };
           quotaCache.set(cacheKey, { at: Date.now(), value: result });
           if (quotaCache.size > 8) quotaCache.clear();
           return result;

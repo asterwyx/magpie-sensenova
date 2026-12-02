@@ -91,7 +91,10 @@ test("balance lookup does not send inference credentials to console endpoints", 
 
 test("a refresh token signs in remotely and keeps both tokens", async () => {
   server = fakeSenseNova()
-  const access = jwtOf({ ext: { username: "nova-user" }, sub: "uid-4" })
+  const access = [
+    Buffer.from(JSON.stringify({ ext: { username: "nova-user", user_id: "uid-4" }, sub: "uid-4" })).toString("base64url"),
+    "sig",
+  ].join(".")
   server.route("POST /oauth2/token", (request) => {
     expect(request.form).toMatchObject({
       grant_type: "refresh_token",
@@ -109,6 +112,11 @@ test("a refresh token signs in remotely and keeps both tokens", async () => {
     expect(request.json).toEqual({ displayname: "magpie" })
     return json({ api_key_plain: "sk-refresh-console" })
   })
+  server.route("GET /iam/idp/v1/users/uid-4:novaCurrentUser", (request) => {
+    expect(request.headers.get("authorization")).toBe(`Bearer ${access}`)
+    expect(request.headers.get("x-user-id")).toBe("uid-4")
+    return json({ username: "nova-user", email: "nova@example.com" })
+  })
   const plugin = await SenseNovaAIAuthPlugin({}, {
     baseURL: `${server.origin}/v1`,
     consoleOrigin: server.origin,
@@ -119,6 +127,29 @@ test("a refresh token signs in remotely and keeps both tokens", async () => {
   expect(await unseal(result.key)).toBe("sk-refresh-console")
   expect(await unseal(result.metadata.accessToken)).toBe(access)
   expect(await unseal(result.metadata.refreshToken)).toBe("r-new")
+  expect(result.metadata.email).toBe("nova@example.com")
+  expect(result.metadata.username).toBe("nova-user")
+})
+
+test("a refresh token sign-in keeps a claim email when the profile read fails", async () => {
+  server = fakeSenseNova()
+  const access = jwtOf({
+    ext: { username: "nova-user", user_id: "uid-6", email: "claim@example.com" },
+    sub: "uid-6",
+  })
+  server.route("POST /oauth2/token", () => json({ access_token: access, refresh_token: "r-new" }))
+  server.route("GET /iam/idp/v1/apiKeys", () => json({ api_keys: [], total_size: 0 }))
+  server.route("POST /iam/idp/v1/apiKeys", () => json({ api_key_plain: "sk-refresh-console" }))
+  server.route("GET /iam/idp/v1/users/uid-6:novaCurrentUser", () => json({ message: "unavailable" }, 503))
+  const plugin = await SenseNovaAIAuthPlugin({}, {
+    baseURL: `${server.origin}/v1`,
+    consoleOrigin: server.origin,
+  })
+  const method = plugin.auth.methods.find((entry) => entry.label === "Refresh token")
+  const result = await method.authorize({ refreshToken: "r-old" })
+  expect(result.type).toBe("success")
+  expect(result.metadata.email).toBe("claim@example.com")
+  expect(result.metadata.username).toBe("nova-user")
 })
 
 test("a refresh token reuses the existing magpie key", async () => {
@@ -204,9 +235,10 @@ test("an expired console token is renewed with the stored refresh token", async 
   const usage = await plugin.auth.usage(() => ({
     type: "api",
     key: "sk-account",
-    metadata: { accessToken: "expired-access", refreshToken: "r-old" },
+    metadata: { accessToken: "expired-access", refreshToken: "r-old", username: "nova-user" },
   }))
   expect(usage.signIn).toBe("renewed")
+  expect(usage.user).toBe("nova-user")
   expect(usage.windows.map((w) => [w.amount, w.limit])).toEqual([[6, 10]])
   expect(saved.key).toBe("sk-account")
   expect(await unseal(saved.metadata.accessToken)).toBe(access)

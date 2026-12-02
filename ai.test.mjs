@@ -23,7 +23,7 @@ test("OpenCode exposes separate international and mainland providers", async () 
   expect(cfg.provider["sensenova-token-plan"].api).toBe("https://token.sensenova.cn/v1")
   expect(international.provider.id).toBe(international.auth.provider)
   expect(international.auth.methods.map((method) => method.type)).toEqual(["api", "api"])
-  expect(international.auth.methods.map((method) => method.label)).toContain("Refresh token (remote sign-in)")
+  expect(international.auth.methods.map((method) => method.label)).toContain("Refresh token")
   expect(international.auth.methods.map((method) => method.label)).toContain("API key")
   expect(international.auth.methods[0].label).toContain("Refresh token")
   expect(international.auth.methods[0].prompts[0].message).toContain("iam.ms-sc-01.maoshanwangtechapi.com")
@@ -108,7 +108,7 @@ test("a refresh token signs in remotely and keeps both tokens", async () => {
     baseURL: `${server.origin}/v1`,
     consoleOrigin: server.origin,
   })
-  const method = plugin.auth.methods.find((entry) => entry.label === "Refresh token (remote sign-in)")
+  const method = plugin.auth.methods.find((entry) => entry.label === "Refresh token")
   const result = await method.authorize({ refreshToken: JSON.stringify({ refresh_token: "r-old" }) })
   expect(result.type).toBe("success")
   expect(await unseal(result.key)).toBe("sk-refresh-console")
@@ -169,7 +169,7 @@ test("a refresh token the platform refuses signs no key in", async () => {
     baseURL: `${server.origin}/v1`,
     consoleOrigin: server.origin,
   })
-  const method = plugin.auth.methods.find((entry) => entry.label === "Refresh token (remote sign-in)")
+  const method = plugin.auth.methods.find((entry) => entry.label === "Refresh token")
   const result = await method.authorize({ refreshToken: "r-dead" })
   expect(result.type).toBe("failed")
   expect(result.error).toContain("refused")

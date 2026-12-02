@@ -202,7 +202,7 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
     } catch (e) {
       if (e?.invalidGrant) {
         return {
-          error: "The SenseNova AI console refresh token was revoked or expired; capture a fresh one with Refresh token (remote sign-in).",
+          error: "The SenseNova AI console refresh token was revoked or expired; capture a fresh one with Refresh token.",
           signIn: "expired",
         };
       }
@@ -247,7 +247,7 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
       methods: [
         {
           type: "api",
-          label: "Refresh token (remote sign-in)",
+          label: "Refresh token",
           keyless: true,
           prompts: [
             {
@@ -294,7 +294,7 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
           const token = await refreshToken();
           if (token) return renewedUsage(auth, token);
           return {
-            error: `SenseNova AI API keys cannot read the balance. Sign in again with Refresh token (remote sign-in) to show credits here, or check your points in the console: ${consoleOrigin}/console`,
+            error: `SenseNova AI API keys cannot read the balance. Sign in again with Refresh token to show credits here, or check your points in the console: ${consoleOrigin}/console`,
             signIn: "kept",
           };
         }
@@ -320,7 +320,7 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
             const token = await refreshToken();
             if (token) return renewedUsage(auth, token);
             return {
-              error: "The SenseNova AI console session has expired; capture a fresh refresh token with Refresh token (remote sign-in) to read credits.",
+              error: "The SenseNova AI console session has expired; sign in again with Refresh token to read credits.",
               signIn: "expired",
             };
           }

@@ -63,9 +63,33 @@ const PROTOCOLS = {
   responses: { npm: "@ai-sdk/openai", video: false },
 };
 
-const wireOf = (options) => {
-  const protocol = Object.hasOwn(PROTOCOLS, options?.protocol) ? options.protocol : "chat";
-  return { ...PROTOCOLS[protocol], protocol };
+// The models the official docs list for the Responses API: Flash Lite on
+// the international site, and Flash Lite, DeepSeek Flash and Kimi K3 on the
+// mainland site. Every other chat model is Chat Completions / Messages only.
+const RESPONSES_MODELS = {
+  [PROVIDER_ID]: new Set(["sensenova-6.8-flash-lite", "deepseek-flash", "kimi-k3"]),
+  [AI_PROVIDER_ID]: new Set(["sensenova-6.8-flash-lite"]),
+};
+
+const PROTOCOL_ORDER = ["chat", "responses", "anthropic"];
+
+/**
+ * The APIs one model is served on, the preferred one first. Chat and
+ * Anthropic's Messages API are the chat models' own; Responses only where
+ * its docs name the model.
+ */
+const wireFor = (providerID, id, options, { chat = true } = {}) => {
+  const requested = Object.hasOwn(PROTOCOLS, options?.protocol) ? options.protocol : "chat";
+  const available = chat
+    ? PROTOCOL_ORDER.filter((protocol) => protocol !== "responses" || RESPONSES_MODELS[providerID]?.has(id))
+    : [];
+  const protocol = available.includes(requested) ? requested : "chat";
+  return {
+    ...PROTOCOLS[protocol],
+    protocol,
+    npm: PROTOCOLS[protocol].npm,
+    also: available.filter((other) => other !== protocol).map((other) => PROTOCOLS[other].npm),
+  };
 };
 
 const lifetimeOf = (expiresIn) =>
@@ -161,7 +185,6 @@ async function authorizeApiKey(input, { baseURL, log, requireCatalog = false }) 
 export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
   const baseURL = providerBaseURL(options.baseURL, AI_BASE_URL);
   const consoleOrigin = providerBaseURL(options.consoleOrigin, AI_CONSOLE_ORIGIN);
-  const wire = wireOf(options);
   const log = logger(client, AI_PROVIDER_ID);
   const catalog = createCatalog({ baseURL });
   const accountNameOf = (auth) => auth?.username || auth?.accountId || auth?.metadata?.username || "";
@@ -222,7 +245,7 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
       cfg.provider ??= {};
       const provider = (cfg.provider[AI_PROVIDER_ID] ??= {});
       provider.name ??= "SenseNova AI";
-      provider.npm ??= wire.npm;
+      provider.npm ??= NPM;
       provider.api ??= baseURL;
       provider.models ??= {};
     },
@@ -242,7 +265,10 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
                 (!Array.isArray(row.output_modalities) || row.output_modalities.includes("text")))
               .map((row) => [
                 row.id,
-                modelOf({ ...row, context: row.context_length, output: row.max_output_length }, wire),
+                modelOf(
+                  { ...row, context: row.context_length, output: row.max_output_length },
+                  wireFor(AI_PROVIDER_ID, row.id, options),
+                ),
               ]),
           );
         } catch (e) {
@@ -352,7 +378,6 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
     Number.isFinite(Number(options.loginTimeoutMs)) && Number(options.loginTimeoutMs) > 0
       ? Number(options.loginTimeoutMs)
       : DEFAULT_LOGIN_TIMEOUT_MS;
-  const wire = wireOf(options);
   // Image-only models are for magpie's Drawers; OpenCode's provider catalogue
   // stays a chat provider (the upstream convention).
   const hostIsMagpie = Boolean(magpie);
@@ -380,13 +405,18 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
   };
 
   const bootModels = () =>
-    Object.fromEntries(chatModels(FALLBACK_MODELS).map((m) => [m.id, toConfigModel(m, wire)]));
+    Object.fromEntries(
+      chatModels(FALLBACK_MODELS).map((m) => [m.id, toConfigModel(m, wireFor(PROVIDER_ID, m.id, options))]),
+    );
 
   const declareModels = () =>
     Object.fromEntries(
       catalogModels(catalog.peek() ?? FALLBACK_MODELS, { images: hostIsMagpie }).map((m) => [
         m.id,
-        toConfigModel(m, wire),
+        toConfigModel(
+          m,
+          wireFor(PROVIDER_ID, m.id, options, { chat: (m.outputModalities ?? ["text"]).includes("text") }),
+        ),
       ]),
     );
 
@@ -482,7 +512,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
       cfg.provider ??= {};
       const p = (cfg.provider[PROVIDER_ID] ??= {});
       p.name ??= "SenseNova Token Plan";
-      p.npm ??= wire.npm;
+      p.npm ??= NPM;
       p.api ??= baseURL;
       p.models = { ...bootModels(), ...(p.models ?? {}) };
     },
@@ -553,7 +583,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
                   supported_features: m.supportsTools ? ["tools"] : [],
                   reasoning: m.reasoning,
                 },
-                wire,
+                wireFor(PROVIDER_ID, m.id, options, { chat: (m.outputModalities ?? ["text"]).includes("text") }),
               ),
             ]),
           );

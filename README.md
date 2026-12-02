@@ -88,8 +88,11 @@ none/low/high/max，`deepseek-v4-flash` none/minimal/low/medium/high/xhigh/max�
 其余会推理的模型给出 `none` / `low` / `high` 三档——这是一套**刻意收窄的通用值**：
 多给一档会在任务中途冒出 400，少给一档只是少一个选项。
 
-两个 provider 都可以把 `protocol` 设为 `"responses"`，改用 OpenAI Responses API
-（`@ai-sdk/openai`，`POST /v1/responses`）；不设置时仍走 Chat Completions。
+官方文档列出三种兼容格式：Chat Completions、Anthropic Messages、OpenAI Responses。
+所有对话模型都声明 Chat 与 Messages；Responses 只声明官方表里列出的模型：
+国际站 `sensenova-6.8-flash-lite`，国内站 `sensenova-6.8-flash-lite` /
+`deepseek-flash` / `kimi-k3`。这些模型会按客户端请求的格式原样转发；其余模型的
+Responses 请求由 Magpie 翻译成 Chat。`protocol` 选项只决定首选 API，默认 `chat`。
 Responses 不接收视频输入；推理档位仍按模型声明（`none` / `low` / `high` 等），
 但平台目前只认 `none` 的效果，其余档位会被静默按默认档处理。
 
@@ -162,8 +165,13 @@ DPAPI refuses (roaming profile, damaged profile, a session without the user's
 credentials) the value is stored in plaintext with a logged reason, and the other
 platforms store plaintext too (the 0.1.x behaviour).
 
-Both providers accept `protocol: "responses"` to use the OpenAI Responses API
-(`@ai-sdk/openai`, `POST /v1/responses`); without it they use Chat Completions.
+The official docs list three compatible formats: Chat Completions, Anthropic
+Messages, and OpenAI Responses. Every chat model declares Chat and Messages;
+Responses is declared only for the models its docs list: `sensenova-6.8-flash-lite`
+on the international site, and `sensenova-6.8-flash-lite` / `deepseek-flash` /
+`kimi-k3` on the mainland site. Those models relay the client's format as sent;
+other models' Responses requests are translated to Chat by Magpie. The
+`protocol` option only chooses the preferred API (`chat` by default).
 Responses takes no video input. Models keep their declared reasoning tiers
 (`none`, `low`, `high`, and so on), though the platform currently only honors
 `none` and silently uses the default for the rest.

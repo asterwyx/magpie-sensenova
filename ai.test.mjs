@@ -36,7 +36,7 @@ test("the international provider can speak the Responses API", async () => {
   server.route("GET /v1/models", () =>
     json({ data: [
       {
-        id: "sensenova-6.8-flash",
+        id: "sensenova-6.8-flash-lite",
         context_length: 1048576,
         max_output_length: 131072,
         input_modalities: ["text", "image"],
@@ -51,10 +51,12 @@ test("the international provider can speak the Responses API", async () => {
   })
   const cfg = {}
   await plugin.config(cfg)
-  expect(cfg.provider["sensenova-ai"].npm).toBe("@ai-sdk/openai")
+  expect(cfg.provider["sensenova-ai"].npm).toBe("@ai-sdk/openai-compatible")
   const models = await plugin.provider.models({}, { auth: { type: "api", key: "sk-responses" } })
-  expect(Object.keys(models["sensenova-6.8-flash"].variants)).toEqual(["none", "low", "high"])
-  expect(models["sensenova-6.8-flash"].variants.high).toEqual({ reasoningEffort: "high" })
+  expect(models["sensenova-6.8-flash-lite"].api.npm).toBe("@ai-sdk/openai")
+  expect(Object.keys(models["sensenova-6.8-flash-lite"].variants)).toEqual(["none", "low", "high"])
+  expect(models["sensenova-6.8-flash-lite"].variants.high).toEqual({ reasoningEffort: "high" })
+  expect(models["sensenova-6.8-flash-lite"].also).toEqual(["@ai-sdk/openai-compatible", "@ai-sdk/anthropic"])
 })
 
 test("an international API key can sign in, list models and call chat completions", async () => {
@@ -82,6 +84,8 @@ test("an international API key can sign in, list models and call chat completion
   expect(Object.keys(models)).toEqual(["sensenova-6.8-flash"])
   expect(models["sensenova-6.8-flash"].limit).toEqual({ context: 1048576, output: 131072 })
   expect(models["sensenova-6.8-flash"].capabilities.input.image).toBe(true)
+  expect(models["sensenova-6.8-flash"].api.npm).toBe("@ai-sdk/openai-compatible")
+  expect(models["sensenova-6.8-flash"].also).toEqual(["@ai-sdk/anthropic"])
   const reply = await fetch(`${loader.baseURL}/chat/completions`, {
     method: "POST",
     headers: { authorization: `Bearer ${loader.apiKey}`, "content-type": "application/json" },

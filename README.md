@@ -13,7 +13,7 @@ SenseNova（商汤日日新）**Token Plan** 的积分额度与模型，接进 O
 
 国际站使用独立 provider `sensenova-ai`（**SenseNova AI**），只有两种登录方式：
 
-- **Refresh token**：从控制台登录回调里一次性取出 `refresh_token` 粘贴到 Magpie。插件用它换取 access token，查询或创建名为 `magpie` 的 API Key，并在 access token 过期时自动续期；之后不需要每 3 小时重新登录。
+- **Refresh token**：从控制台登录回调里一次性取出 `refresh_token` 粘贴到 Magpie。插件用它换取 access token、读取控制台账号的邮箱与用户名用于账号展示、查询或创建名为 `magpie` 的 API Key，并在 access token 过期时自动续期；之后不需要每 3 小时重新登录。
 - **API key**：粘贴在[国际站控制台](https://platform.sensenova.ai/console/keys)创建的 `sk-` Key。插件先确认 `/models` 返回模型目录，验证成功后才保存 Key；这种方式只用模型、不读额度。
 
 国际站登录页未提供独立账号密码入口，也不提供本地浏览器或控制台 access token 登录。插件通过
@@ -126,7 +126,8 @@ sign-in methods:
      the whole JSON response).
   4. In Magpie choose **Refresh token** and paste it.
 
-  The plugin exchanges it for an access token, reuses or creates an API key
+  The plugin exchanges it for an access token, reads the console account's
+  email and username for the account display, reuses or creates an API key
   named `magpie`, and renews the access token automatically.
 - **API key**: paste an `sk-` key from the
   [international console](https://platform.sensenova.ai/console/keys); models

@@ -13,14 +13,11 @@
 
 import {
   AI_CONSOLE_ORIGIN,
-  authorizeAIConsoleToken,
   authorizeAIRefreshToken,
-  completeAISignIn,
-  normalizeConsoleToken,
   normalizeRefreshToken,
   refreshAIConsoleToken,
 } from "./lib/ai.mjs";
-import { browserCandidates, startConsoleSignIn, startLoginCapture } from "./lib/browser.mjs";
+import { browserCandidates, startLoginCapture } from "./lib/browser.mjs";
 import { seal, unseal } from "./lib/dpapi.mjs";
 import { ensureKey } from "./lib/keys.mjs";
 import { createPkce } from "./lib/pkce.mjs";
@@ -33,7 +30,6 @@ import {
   fetchPoolUsage,
   identityFromTokens,
   keyFingerprint,
-  jwtPayload,
   normalizeApiKey,
   probeApiKey,
   refreshPasswordTokens,
@@ -162,8 +158,6 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
   const consoleOrigin = providerBaseURL(options.consoleOrigin, AI_CONSOLE_ORIGIN);
   const log = logger(client, AI_PROVIDER_ID);
   const catalog = createCatalog({ baseURL });
-  const browserPath = typeof options.browser === "string" ? options.browser.trim() || undefined : undefined;
-  const loginTimeoutMs = Number(options.loginTimeoutMs);
   const quotaTtlMs =
     Number.isFinite(Number(options.quotaTtlMs)) && Number(options.quotaTtlMs) > 0
       ? Number(options.quotaTtlMs)
@@ -208,7 +202,7 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
     } catch (e) {
       if (e?.invalidGrant) {
         return {
-          error: "The SenseNova AI console refresh token was revoked or expired; capture a fresh one with a console login.",
+          error: "The SenseNova AI console refresh token was revoked or expired; capture a fresh one with Refresh token (remote sign-in).",
           signIn: "expired",
         };
       }
@@ -252,62 +246,6 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
       provider: AI_PROVIDER_ID,
       methods: [
         {
-          type: "oauth",
-          label: "Browser sign-in (remote, paste an API key)",
-          authorize() {
-            return {
-              url: `${consoleOrigin}/console/keys`,
-              instructions: "Sign in to SenseNova AI with GitHub or Google, then open Console → API Keys. Create a key and paste the sk- value here. This way serves models only; use Console token (remote sign-in) to see credits. Do not paste a login URL, password, or session token here.",
-              method: "code",
-              callback(input) {
-                return authorizeApiKey(input, { baseURL, log, requireCatalog: true });
-              },
-            };
-          },
-        },
-        ...(browserAvailable(browserPath) ? [{
-          type: "oauth",
-          label: "Local browser sign-in (creates an API key)",
-          async authorize() {
-            const session = await startConsoleSignIn({
-              origin: consoleOrigin,
-              browserPath,
-              timeoutMs: Number.isFinite(loginTimeoutMs) && loginTimeoutMs > 0 ? loginTimeoutMs : DEFAULT_LOGIN_TIMEOUT_MS,
-              log: (message) => log("info", `sensenova-ai: ${message}`),
-            });
-            return {
-              url: "",
-              opened: true,
-              instructions: "In the browser window, sign in with GitHub or Google. The plugin creates a magpie-* API key on your SenseNova AI account and keeps that console session to read your credit pools.",
-              method: "auto",
-              callback: () => completeAISignIn(session, { log }),
-            };
-          },
-        }] : []),
-        {
-          type: "api",
-          label: "Console token (remote sign-in)",
-          keyless: true,
-          prompts: [
-            {
-              type: "password",
-              key: "accessToken",
-              message:
-                "SenseNova AI console access token (sign in at platform.sensenova.ai in your browser, open DevTools > Console, run copy(localStorage.access_token), then paste it here)",
-              placeholder: "eyJ...",
-              validate: (v) => {
-                const token = normalizeConsoleToken(v);
-                if (!token) return "the console access token is required";
-                if (!jwtPayload(token)) return "paste the access_token value from platform.sensenova.ai's browser storage";
-                return undefined;
-              },
-            },
-          ],
-          authorize(inputs) {
-            return authorizeAIConsoleToken(inputs?.accessToken, { consoleOrigin, log });
-          },
-        },
-        {
           type: "api",
           label: "Refresh token (remote sign-in)",
           keyless: true,
@@ -316,7 +254,7 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
               type: "password",
               key: "refreshToken",
               message:
-                "SenseNova AI console refresh token (one-time: sign in at platform.sensenova.ai, then DevTools > Network > the /auth/nova/callback response > refresh_token; the whole JSON response also works)",
+                "SenseNova AI console refresh token (one-time: open platform.sensenova.ai/login with DevTools > Network and Preserve log on, sign out first, then sign in with GitHub/Google; open the POST to iam.ms-sc-01.maoshanwangtechapi.com/iam/authn/v1/auth/nova/callback and paste its refresh_token, or the whole JSON response)",
               placeholder: "refresh token or callback JSON",
               validate: (v) => (normalizeRefreshToken(v) ? undefined : "paste the refresh_token from the console callback response"),
             },
@@ -356,7 +294,7 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
           const token = await refreshToken();
           if (token) return renewedUsage(auth, token);
           return {
-            error: `SenseNova AI API keys cannot read the balance. Sign in again with Console token (remote sign-in), Refresh token (remote sign-in) or Local browser sign-in to show credits here, or check your points in the console: ${consoleOrigin}/console`,
+            error: `SenseNova AI API keys cannot read the balance. Sign in again with Refresh token (remote sign-in) to show credits here, or check your points in the console: ${consoleOrigin}/console`,
             signIn: "kept",
           };
         }
@@ -382,7 +320,7 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
             const token = await refreshToken();
             if (token) return renewedUsage(auth, token);
             return {
-              error: "The SenseNova AI console session has expired; sign in again with Console token (remote sign-in), Refresh token (remote sign-in) or Local browser sign-in to read credits.",
+              error: "The SenseNova AI console session has expired; capture a fresh refresh token with Refresh token (remote sign-in) to read credits.",
               signIn: "expired",
             };
           }

@@ -11,46 +11,32 @@ SenseNova（商汤日日新）**Token Plan** 的积分额度与模型，接进 O
 
 ## SenseNova AI（国际站）
 
-国际站使用独立 provider `sensenova-ai`（**SenseNova AI**）：
+国际站使用独立 provider `sensenova-ai`（**SenseNova AI**），只有两种登录方式：
 
-- **Console token (remote sign-in)**：适用于集群、容器和远程服务器。在**你自己的浏览器**打开国际站并登录，从开发者工具取得控制台的 `access_token` 后粘贴到 Magpie。插件用这个令牌验证并读取积分池，同时在账号上创建一个 `magpie-*` API Key 供模型调用；令牌只用于读取积分池，不保存刷新令牌。
-- **Refresh token (remote sign-in)**：如果控制台登录回调返回了 `refresh_token`，一次性取出并粘贴到 Magpie。插件用它换取 access token、创建 `magpie-*` API Key，并在 access token 过期时自动续期；之后不需要每 3 小时重新登录。
-- **Browser sign-in (remote, paste an API key)**：只用模型、不读额度。用自己的浏览器打开国际站，在控制台创建 Key 后粘贴到 Magpie 的输入框。服务器无需 Chromium 或图形会话；不要粘贴回调地址、密码或网页登录令牌。
-- **Local browser sign-in**：仅在 **Magpie 自己运行在有 Chrome 或 Edge 和图形会话的机器上**时显示。在临时浏览器窗口通过 GitHub 或 Google 登录后，插件创建一个 `magpie-*` API Key，不复用或删除已有 Key；同时保存本次控制台登录的访问令牌，只用于读取积分池，不保存刷新令牌。Magpie 在集群或容器里时该方式不会出现：它打开的是宿主机的浏览器，不是访问 Magpie 的那台机器上的浏览器。
-- **API key**：粘贴在[国际站控制台](https://platform.sensenova.ai/console/keys)创建的 `sk-` Key。插件先确认 `/models` 返回模型目录，验证成功后才保存 Key。
+- **Refresh token (remote sign-in)**：从控制台登录回调里一次性取出 `refresh_token` 粘贴到 Magpie。插件用它换取 access token、创建 `magpie-*` API Key，并在 access token 过期时自动续期；之后不需要每 3 小时重新登录。
+- **API key**：粘贴在[国际站控制台](https://platform.sensenova.ai/console/keys)创建的 `sk-` Key。插件先确认 `/models` 返回模型目录，验证成功后才保存 Key；这种方式只用模型、不读额度。
 
-国际站登录页未提供独立账号密码入口，因此不提供国内站的无头密码登录。插件通过
+国际站登录页未提供独立账号密码入口，也不提供本地浏览器或控制台 access token 登录。插件通过
 `https://token.sensenova.ai/v1` 动态读取支持文本输出的模型并调用 Chat Completions。
-国际站的额度接口只接受控制台登录令牌：本地浏览器登录和 `Console token (remote sign-in)`
-保存的令牌都可以读取积分池；只粘贴 API Key 的方式没有这个令牌，仍需在
-[官方控制台概览](https://platform.sensenova.ai/console)查看积分余额。
+国际站的额度接口只接受 refresh token 换来的控制台 access token；只粘贴 API Key 的方式
+没有这个令牌，仍需在[官方控制台概览](https://platform.sensenova.ai/console)查看积分余额。
 
 控制台登录是 GitHub / Google OAuth，回调地址固定为 `https://platform.sensenova.ai`，
 授权码由控制台页面自己消费，因此没有可复制回来交换的授权码。
 
 ### 一次性取得 refresh token
 
-控制台页面只把 `access_token` 放进 localStorage；如果登录回调的响应里还有
-`refresh_token`，可以在**你自己的浏览器**里抓一次：
+控制台登录回调会返回 `refresh_token`，但页面只把 `access_token` 放进 localStorage。
+可以在**你自己的浏览器**里抓一次：
 
-1. 打开 <https://platform.sensenova.ai/login>，按 F12，切到 Network，勾选 Preserve log。
-2. 用 GitHub 或 Google 登录（如果已经登录，先退出再登录，才能看到回调请求）。
-3. 在请求列表里找到发往 `/iam/authn/v1/auth/nova/callback` 的 POST，打开 Response，
-   复制 `refresh_token` 的值（或复制整个 JSON 响应）。
+1. 打开 <https://platform.sensenova.ai/login>，先按 F12 切到 Network，勾选 **Preserve log**，并清空请求列表。
+2. 如果控制台已经登录，先在 Console 执行 `localStorage.removeItem("access_token")` 并刷新；然后用 GitHub 或 Google 登录。
+3. 登录回到控制台后，在 Network 里筛选 `callback`（或看 `iam.ms-sc-01.maoshanwangtechapi.com` 域名），打开
+   `POST /iam/authn/v1/auth/nova/callback` 的 Response；复制 `refresh_token` 的值（或复制整个 JSON 响应）。
 4. 回到 Magpie，选择 **Refresh token (remote sign-in)**，粘贴这个值。
 
-之后插件会用 refresh token 自动续期；如果回调响应里没有 `refresh_token`，这个方式不可用，
-只能继续用 `Console token (remote sign-in)`，它会在 3 小时后过期。
-
-### 只用 access token（会过期）
-
-1. 在你自己的浏览器打开 <https://platform.sensenova.ai/login>，用 GitHub 或 Google 登录。
-2. 按 F12 打开开发者工具，在 Console 里执行 `copy(localStorage.access_token)`；
-   或打开 Application → Local Storage → `https://platform.sensenova.ai`，复制
-   `access_token` 的值。
-3. 回到 Magpie，选择 **Console token (remote sign-in)**，粘贴这个值。
-
-`Console token` 的令牌会随控制台会话过期；过期后 Magpie 会提示重新登录，重新执行上面的步骤即可。
+之后插件会用 refresh token 自动续期。如果回调响应里没有 `refresh_token`，这个方式不可用，
+只能用 API key（模型可用，额度不可见）。
 国内站仍使用
 `sensenova-token-plan`。参见[国际站 API 文档](https://platform.sensenova.ai/docs)。
 
@@ -124,25 +110,32 @@ Windows 上 DPAPI 不可用时（漫游配置、损坏的 profile、没有用户
 
 ## English
 
-For **SenseNova AI** (`sensenova-ai`) on a remote server, if the console login
-callback returns a `refresh_token`, choose **Refresh token (remote sign-in)**.
-Sign in at <https://platform.sensenova.ai/login> on your own device with
-DevTools → Network (Preserve log) recording, open the
-`/iam/authn/v1/auth/nova/callback` response, and paste its `refresh_token` (or
-the whole JSON response) into Magpie. The plugin exchanges it for an access
-token, creates a `magpie-*` API key on the account, and renews the access token
-automatically. If the callback response has no `refresh_token`, use **Console
-token (remote sign-in)**: sign in and paste `localStorage.access_token`; that
-token expires with the console session (about 3 hours).
-**Browser sign-in (remote, paste an API key)** serves models without credits.
-On a desktop host, **Local browser sign-in** can create the key automatically;
-it is offered only where Magpie itself runs with a graphical session, so a
-Magpie in a cluster or container cannot use it.
+For **SenseNova AI** (`sensenova-ai`) on a remote server, there are only two
+sign-in methods:
+
+- **Refresh token (remote sign-in)**: capture `refresh_token` once from the
+  console login callback:
+  1. Open <https://platform.sensenova.ai/login> with DevTools → Network and
+     **Preserve log** on, and clear the request list.
+  2. If the console is signed in, run
+     `localStorage.removeItem("access_token")` and reload; then sign in with
+     GitHub or Google.
+  3. Back on the console, filter for `callback` (or the
+     `iam.ms-sc-01.maoshanwangtechapi.com` domain) and open the
+     `POST /iam/authn/v1/auth/nova/callback` response; copy `refresh_token` (or
+     the whole JSON response).
+  4. In Magpie choose **Refresh token (remote sign-in)** and paste it.
+
+  The plugin exchanges it for an access token, creates a `magpie-*` API key,
+  and renews the access token automatically.
+- **API key**: paste an `sk-` key from the
+  [international console](https://platform.sensenova.ai/console/keys); models
+  work, credits are not visible.
+
 The provider uses `https://token.sensenova.ai/v1` for live chat models and
-OpenAI-compatible inference. Local browser sign-in, Console token sign-in and
-Refresh token sign-in also keep a console session (or its refresh token), only
-to read the credit pools; pasted API keys have no console session, so view their balance in the
-[official console overview](https://platform.sensenova.ai/console). Headless password sign-in is not supported.
+OpenAI-compatible inference. Only the refresh-token sign-in keeps a console
+session; pasted API keys have no console session, so view their balance in the
+[official console overview](https://platform.sensenova.ai/console).
 
 Unofficial. Three sign-in methods produce the same `sensenova-token-plan` account:
 browser sign-in (one-off Chromium, CDP capture of the OAuth redirect, then reuse or

@@ -3,6 +3,9 @@
   "version": "0.3.12",
   "description": "SenseNova Token Plan for mainland China and SenseNova AI for international API keys, in OpenCode and Magpie",
   "type": "module",
+  "dependencies": {
+    "@opencode-ai/models": "0.0.152"
+  },
   "main": "./opencode.mjs",
   "exports": {
     ".": "./opencode2.mjs"

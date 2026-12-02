@@ -170,8 +170,9 @@ on the international site, and `sensenova-6.8-flash-lite` / `deepseek-flash` /
 other models' Responses requests are translated to Chat by Magpie. The
 `protocol` option only chooses the preferred API (`chat` by default).
 Responses takes no video input. Models keep their declared reasoning tiers
-(`none`, `low`, `high`, and so on), though the platform currently only honors
-`none` and silently uses the default for the rest.
+(`none`, `low`, `high`, and so on), read from models.dev's SenseNova catalogue;
+the platform currently only honors `none` and silently uses the default for the
+rest.
 
 ## 许可证
 

@@ -6,9 +6,15 @@ import "./nonet.mjs"
 import { afterEach, expect, test } from "bun:test"
 import { SenseNovaAuthPlugin, _internal, optionEnabled } from "./index.mjs"
 import { fakeSenseNova, json } from "./fake.mjs"
+import { MODELS_DEV_BASE_URL } from "./lib/models.mjs"
 
 let f
-afterEach(() => f?.close())
+let restoreFetch
+afterEach(() => {
+  restoreFetch?.()
+  restoreFetch = undefined
+  f?.close()
+})
 
 // the account one sign-in leaves behind: the console JWT for the pools, the
 // API key (kept beside it) for the models and chat
@@ -42,6 +48,31 @@ function serve(list = CATALOGUE, planIds = ["glm-5.2", "sensenova-6.8-flash-lite
   })
 }
 
+const MODELS_DEV = {
+  providers: {
+    sensenova: {
+      models: {
+        "glm-5.2": { reasoning_options: [{ type: "effort", values: ["none", "high"] }] },
+        "sensenova-6.8-flash-lite": {
+          reasoning_options: [{ type: "effort", values: ["none", "low", "medium", "high"] }],
+        },
+      },
+    },
+  },
+}
+
+function serveModelsDev(payload = MODELS_DEV) {
+  const fetch = globalThis.fetch
+  globalThis.fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+    if (url === `${MODELS_DEV_BASE_URL}/catalog.json`) return json(payload)
+    return fetch(input, init)
+  }
+  restoreFetch = () => {
+    globalThis.fetch = fetch
+  }
+}
+
 async function plugin() {
   return SenseNovaAuthPlugin({ client: { auth: { set: async () => {} } } })
 }
@@ -67,9 +98,9 @@ test("the listing carries each model's limits, input kinds and effort tiers", as
   const p = await plugin()
   const models = await p.provider.models({ id: "sensenova-token-plan", models: {} }, { auth })
   expect(models["glm-5.2"].limit).toEqual({ context: 1048576, output: 131072 })
-  // a model SenseNova's docs give no tiers for gets the common three
-  expect(Object.keys(models["glm-5.2"].variants)).toEqual(["none", "low", "high"])
-  expect(Object.keys(models["sensenova-6.8-flash-lite"].variants)).toEqual(["none", "low", "high"])
+  // with models.dev unreachable, the curated fallback still tells the tiers
+  expect(Object.keys(models["glm-5.2"].variants)).toEqual(["none", "high"])
+  expect(Object.keys(models["sensenova-6.8-flash-lite"].variants)).toEqual(["none", "low", "medium", "high"])
   // what is claimed is checkable from the reply itself: whether it takes images
   expect(models["sensenova-6.8-flash-lite"].capabilities.input.image).toBe(true)
   expect(models["glm-5.2"].capabilities.input.image).toBe(false)
@@ -77,6 +108,40 @@ test("the listing carries each model's limits, input kinds and effort tiers", as
   expect(models["glm-5.2"].also).toEqual(["@ai-sdk/anthropic"])
   expect(models["sensenova-6.8-flash-lite"].api.npm).toBe("@ai-sdk/openai-compatible")
   expect(models["sensenova-6.8-flash-lite"].also).toEqual(["@ai-sdk/openai", "@ai-sdk/anthropic"])
+})
+
+test("the listing takes thinking tiers from models.dev's SenseNova catalogue", async () => {
+  f = fakeSenseNova()
+  serve()
+  serveModelsDev()
+  const p = await plugin()
+  const models = await p.provider.models({ id: "sensenova-token-plan", models: {} }, { auth })
+  expect(models["glm-5.2"].variants).toEqual({
+    none: { reasoningEffort: "none" },
+    high: { reasoningEffort: "high" },
+  })
+  expect(models["sensenova-6.8-flash-lite"].variants).toEqual({
+    none: { reasoningEffort: "none" },
+    low: { reasoningEffort: "low" },
+    medium: { reasoningEffort: "medium" },
+    high: { reasoningEffort: "high" },
+  })
+})
+
+test("a model models.dev lists with no effort tiers offers none", async () => {
+  f = fakeSenseNova()
+  serve()
+  serveModelsDev({
+    providers: {
+      sensenova: {
+        models: { "glm-5.2": { reasoning_options: [{ type: "toggle" }] } },
+      },
+    },
+  })
+  const p = await plugin()
+  const models = await p.provider.models({ id: "sensenova-token-plan", models: {} }, { auth })
+  expect(models["glm-5.2"].capabilities.reasoning).toBe(true)
+  expect(models["glm-5.2"].variants).toBeUndefined()
 })
 
 test("the Token Plan declares Chat and Responses before a listing", async () => {
@@ -105,6 +170,7 @@ test("the Token Plan can be declared on the Responses API", async () => {
   expect(provider.models["sensenova-6.8-flash-lite"].variants).toEqual({
     none: { reasoningEffort: "none" },
     low: { reasoningEffort: "low" },
+    medium: { reasoningEffort: "medium" },
     high: { reasoningEffort: "high" },
   })
   expect(provider.models["sensenova-6.8-flash-lite"].also).toEqual([
@@ -132,17 +198,17 @@ test("a model the catalogue says doesn't reason gets no effort tiers", () => {
   expect(Object.keys(deep.variants)).toEqual(["none", "low", "high"])
 })
 
-test("a model whose tiers SenseNova's docs list gets exactly those", () => {
-  // muran_91096 on Discord, from the docs: kimi-k3 and glm-5.3 take no "none",
-  // deepseek-flash goes to max, deepseek-v4-flash has seven
+test("the offline fallback keeps SenseNova's documented tiers", () => {
+  // the curated table stands in when models.dev cannot be read: kimi-k3 and
+  // glm-5.2 take no "none", deepseek-flash goes to max
   const tiers = (id) => Object.keys(_internal.modelOf({ id, name: id, context: 1, output: 1, reasoning: true }).variants)
-  expect(tiers("kimi-k3")).toEqual(["low", "medium", "high", "max"])
+  expect(tiers("kimi-k3")).toEqual(["low", "high", "max"])
   expect(tiers("glm-5.3")).toEqual(["low", "high", "max"])
   expect(tiers("deepseek-flash")).toEqual(["none", "low", "high", "max"])
-  expect(tiers("deepseek-v4-flash")).toEqual(["none", "minimal", "low", "medium", "high", "xhigh", "max"])
+  expect(tiers("deepseek-v4-flash")).toEqual(["none", "high"])
   expect(_internal.modelOf({ id: "kimi-k3", name: "k", context: 1, output: 1, reasoning: true }).variants.max).toEqual({ reasoningEffort: "max" })
-  // a model the docs don't list keeps the common three
-  expect(tiers("glm-5.2")).toEqual(["none", "low", "high"])
+  // a model the table doesn't list keeps the common three
+  expect(tiers("glm-5.4")).toEqual(["none", "low", "high"])
 })
 
 test("two accounts on different plans list different models", async () => {

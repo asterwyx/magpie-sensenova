@@ -100,8 +100,13 @@ test("a refresh token signs in remotely and keeps both tokens", async () => {
     })
     return json({ access_token: access, refresh_token: "r-new", expires_in: 10800 })
   })
+  server.route("GET /iam/idp/v1/apiKeys", (request) => {
+    expect(request.headers.get("authorization")).toBe(`Bearer ${access}`)
+    return json({ api_keys: [], total_size: 0 })
+  })
   server.route("POST /iam/idp/v1/apiKeys", (request) => {
     expect(request.headers.get("authorization")).toBe(`Bearer ${access}`)
+    expect(request.json).toEqual({ displayname: "magpie" })
     return json({ api_key_plain: "sk-refresh-console" })
   })
   const plugin = await SenseNovaAIAuthPlugin({}, {
@@ -114,6 +119,57 @@ test("a refresh token signs in remotely and keeps both tokens", async () => {
   expect(await unseal(result.key)).toBe("sk-refresh-console")
   expect(await unseal(result.metadata.accessToken)).toBe(access)
   expect(await unseal(result.metadata.refreshToken)).toBe("r-new")
+})
+
+test("a refresh token reuses the existing magpie key", async () => {
+  server = fakeSenseNova()
+  const access = jwtOf({ ext: { username: "nova-user" }, sub: "uid-6" })
+  server.route("POST /oauth2/token", () =>
+    json({ access_token: access, refresh_token: "r-new", expires_in: 10800 }),
+  )
+  server.route("GET /iam/idp/v1/apiKeys", (request) => {
+    expect(request.query.get("page_size")).toBe("50")
+    if (request.query.get("page_token") === "page-2") {
+      return json({
+        api_keys: [{ id: "2", displayname: "magpie", api_key: "sk-existing", create_time: "2026-11-30T00:00:00Z" }],
+        total_size: 2,
+      })
+    }
+    return json({
+      api_keys: [
+        { id: "1", displayname: "magpie-1a2b3c4d-99999999-20261101-abcd", api_key: "sk-old", create_time: "2026-11-01T00:00:00Z" },
+      ],
+      total_size: 2,
+      next_page_token: "page-2",
+    })
+  })
+  const plugin = await SenseNovaAIAuthPlugin({}, {
+    baseURL: `${server.origin}/v1`,
+    consoleOrigin: server.origin,
+  })
+  const method = plugin.auth.methods.find((entry) => entry.label === "Refresh token")
+  const result = await method.authorize({ refreshToken: "r-old" })
+  expect(result.type).toBe("success")
+  expect(await unseal(result.key)).toBe("sk-existing")
+  expect(server.seen.filter((request) => request.method === "POST" && request.path === "/iam/idp/v1/apiKeys")).toEqual([])
+})
+
+test("a failed key listing does not create a duplicate magpie key", async () => {
+  server = fakeSenseNova()
+  const access = jwtOf({ ext: { username: "nova-user" }, sub: "uid-7" })
+  server.route("POST /oauth2/token", () =>
+    json({ access_token: access, refresh_token: "r-new", expires_in: 10800 }),
+  )
+  server.route("GET /iam/idp/v1/apiKeys", () => json({ message: "unavailable" }, 503))
+  const plugin = await SenseNovaAIAuthPlugin({}, {
+    baseURL: `${server.origin}/v1`,
+    consoleOrigin: server.origin,
+  })
+  const method = plugin.auth.methods.find((entry) => entry.label === "Refresh token")
+  const result = await method.authorize({ refreshToken: "r-old" })
+  expect(result.type).toBe("failed")
+  expect(result.error).toContain("list API keys")
+  expect(server.seen.filter((request) => request.method === "POST" && request.path === "/iam/idp/v1/apiKeys")).toEqual([])
 })
 
 test("an expired console token is renewed with the stored refresh token", async () => {

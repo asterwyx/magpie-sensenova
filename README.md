@@ -90,7 +90,8 @@ none/low/high/max，`deepseek-v4-flash` none/minimal/low/medium/high/xhigh/max�
 
 两个 provider 都可以把 `protocol` 设为 `"responses"`，改用 OpenAI Responses API
 （`@ai-sdk/openai`，`POST /v1/responses`）；不设置时仍走 Chat Completions。
-Responses 不接收视频输入，推理档位只声明 `none`。
+Responses 不接收视频输入；推理档位仍按模型声明（`none` / `low` / `high` 等），
+但平台目前只认 `none` 的效果，其余档位会被静默按默认档处理。
 
 ## OpenCode 2.x
 
@@ -163,7 +164,9 @@ platforms store plaintext too (the 0.1.x behaviour).
 
 Both providers accept `protocol: "responses"` to use the OpenAI Responses API
 (`@ai-sdk/openai`, `POST /v1/responses`); without it they use Chat Completions.
-Responses takes no video input and declares only the `none` reasoning tier.
+Responses takes no video input. Models keep their declared reasoning tiers
+(`none`, `low`, `high`, and so on), though the platform currently only honors
+`none` and silently uses the default for the rest.
 
 ## 许可证
 

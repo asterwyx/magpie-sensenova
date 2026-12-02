@@ -53,7 +53,8 @@ test("the international provider can speak the Responses API", async () => {
   await plugin.config(cfg)
   expect(cfg.provider["sensenova-ai"].npm).toBe("@ai-sdk/openai")
   const models = await plugin.provider.models({}, { auth: { type: "api", key: "sk-responses" } })
-  expect(models["sensenova-6.8-flash"].variants).toEqual({ none: { reasoningEffort: "none" } })
+  expect(Object.keys(models["sensenova-6.8-flash"].variants)).toEqual(["none", "low", "high"])
+  expect(models["sensenova-6.8-flash"].variants.high).toEqual({ reasoningEffort: "high" })
 })
 
 test("an international API key can sign in, list models and call chat completions", async () => {

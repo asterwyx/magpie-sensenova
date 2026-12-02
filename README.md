@@ -13,7 +13,7 @@ SenseNova（商汤日日新）**Token Plan** 的积分额度与模型，接进 O
 
 国际站使用独立 provider `sensenova-ai`（**SenseNova AI**），只有两种登录方式：
 
-- **Refresh token (remote sign-in)**：从控制台登录回调里一次性取出 `refresh_token` 粘贴到 Magpie。插件用它换取 access token、创建 `magpie-*` API Key，并在 access token 过期时自动续期；之后不需要每 3 小时重新登录。
+- **Refresh token**：从控制台登录回调里一次性取出 `refresh_token` 粘贴到 Magpie。插件用它换取 access token、创建 `magpie-*` API Key，并在 access token 过期时自动续期；之后不需要每 3 小时重新登录。
 - **API key**：粘贴在[国际站控制台](https://platform.sensenova.ai/console/keys)创建的 `sk-` Key。插件先确认 `/models` 返回模型目录，验证成功后才保存 Key；这种方式只用模型、不读额度。
 
 国际站登录页未提供独立账号密码入口，也不提供本地浏览器或控制台 access token 登录。插件通过
@@ -33,7 +33,7 @@ SenseNova（商汤日日新）**Token Plan** 的积分额度与模型，接进 O
 2. 如果控制台已经登录，先在 Console 执行 `localStorage.removeItem("access_token")` 并刷新；然后用 GitHub 或 Google 登录。
 3. 登录回到控制台后，在 Network 里筛选 `callback`（或看 `iam.ms-sc-01.maoshanwangtechapi.com` 域名），打开
    `POST /iam/authn/v1/auth/nova/callback` 的 Response；复制 `refresh_token` 的值（或复制整个 JSON 响应）。
-4. 回到 Magpie，选择 **Refresh token (remote sign-in)**，粘贴这个值。
+4. 回到 Magpie，选择 **Refresh token**，粘贴这个值。
 
 之后插件会用 refresh token 自动续期。如果回调响应里没有 `refresh_token`，这个方式不可用，
 只能用 API key（模型可用，额度不可见）。
@@ -113,7 +113,7 @@ Windows 上 DPAPI 不可用时（漫游配置、损坏的 profile、没有用户
 For **SenseNova AI** (`sensenova-ai`) on a remote server, there are only two
 sign-in methods:
 
-- **Refresh token (remote sign-in)**: capture `refresh_token` once from the
+- **Refresh token**: capture `refresh_token` once from the
   console login callback:
   1. Open <https://platform.sensenova.ai/login> with DevTools → Network and
      **Preserve log** on, and clear the request list.
@@ -124,7 +124,7 @@ sign-in methods:
      `iam.ms-sc-01.maoshanwangtechapi.com` domain) and open the
      `POST /iam/authn/v1/auth/nova/callback` response; copy `refresh_token` (or
      the whole JSON response).
-  4. In Magpie choose **Refresh token (remote sign-in)** and paste it.
+  4. In Magpie choose **Refresh token** and paste it.
 
   The plugin exchanges it for an access token, creates a `magpie-*` API key,
   and renews the access token automatically.

@@ -73,6 +73,21 @@ test("the listing carries each model's limits, input kinds and effort tiers", as
   // what is claimed is checkable from the reply itself: whether it takes images
   expect(models["sensenova-6.8-flash-lite"].capabilities.input.image).toBe(true)
   expect(models["glm-5.2"].capabilities.input.image).toBe(false)
+  expect(models["glm-5.2"].api.npm).toBe("@ai-sdk/openai-compatible")
+  expect(models["glm-5.2"].also).toEqual(["@ai-sdk/anthropic"])
+  expect(models["sensenova-6.8-flash-lite"].api.npm).toBe("@ai-sdk/openai-compatible")
+  expect(models["sensenova-6.8-flash-lite"].also).toEqual(["@ai-sdk/openai", "@ai-sdk/anthropic"])
+})
+
+test("the Token Plan declares Chat and Responses before a listing", async () => {
+  const p = await plugin()
+  const cfg = {}
+  await p.config(cfg)
+  expect(cfg.provider["sensenova-token-plan"].models["glm-5.2"].also).toEqual(["@ai-sdk/anthropic"])
+  expect(cfg.provider["sensenova-token-plan"].models["sensenova-6.8-flash-lite"].also).toEqual([
+    "@ai-sdk/openai",
+    "@ai-sdk/anthropic",
+  ])
 })
 
 test("the Token Plan can be declared on the Responses API", async () => {
@@ -82,15 +97,29 @@ test("the Token Plan can be declared on the Responses API", async () => {
   const cfg = {}
   await p.config(cfg)
   const provider = cfg.provider["sensenova-token-plan"]
-  expect(provider.npm).toBe("@ai-sdk/openai")
+  expect(provider.npm).toBe("@ai-sdk/openai-compatible")
   expect(provider.models["deepseek-flash"].modalities.input).toEqual(["text", "image"])
-  expect(provider.models["glm-5.2"].variants).toEqual({
+  expect(provider.models["glm-5.2"].provider.npm).toBe("@ai-sdk/openai-compatible")
+  expect(provider.models["glm-5.2"].also).toEqual(["@ai-sdk/anthropic"])
+  expect(provider.models["sensenova-6.8-flash-lite"].provider.npm).toBe("@ai-sdk/openai")
+  expect(provider.models["sensenova-6.8-flash-lite"].variants).toEqual({
     none: { reasoningEffort: "none" },
     low: { reasoningEffort: "low" },
     high: { reasoningEffort: "high" },
   })
+  expect(provider.models["sensenova-6.8-flash-lite"].also).toEqual([
+    "@ai-sdk/openai-compatible",
+    "@ai-sdk/anthropic",
+  ])
   const models = await p.provider.models({ id: "sensenova-token-plan", models: {} }, { auth })
-  expect(models["glm-5.2"].variants).toEqual(provider.models["glm-5.2"].variants)
+  expect(models["sensenova-6.8-flash-lite"].api.npm).toBe("@ai-sdk/openai")
+  expect(models["sensenova-6.8-flash-lite"].variants).toEqual(
+    provider.models["sensenova-6.8-flash-lite"].variants,
+  )
+  expect(models["sensenova-6.8-flash-lite"].also).toEqual([
+    "@ai-sdk/openai-compatible",
+    "@ai-sdk/anthropic",
+  ])
 })
 
 test("a model the catalogue says doesn't reason gets no effort tiers", () => {

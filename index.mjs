@@ -63,6 +63,11 @@ const PROTOCOLS = {
   responses: { npm: "@ai-sdk/openai", video: false },
 };
 
+const wireOf = (options) => {
+  const protocol = Object.hasOwn(PROTOCOLS, options?.protocol) ? options.protocol : "chat";
+  return { ...PROTOCOLS[protocol], protocol };
+};
+
 const lifetimeOf = (expiresIn) =>
   Number.isFinite(Number(expiresIn)) && Number(expiresIn) > 0
     ? Number(expiresIn) * 1000
@@ -156,6 +161,7 @@ async function authorizeApiKey(input, { baseURL, log, requireCatalog = false }) 
 export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
   const baseURL = providerBaseURL(options.baseURL, AI_BASE_URL);
   const consoleOrigin = providerBaseURL(options.consoleOrigin, AI_CONSOLE_ORIGIN);
+  const wire = wireOf(options);
   const log = logger(client, AI_PROVIDER_ID);
   const catalog = createCatalog({ baseURL });
   const quotaTtlMs =
@@ -215,7 +221,7 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
       cfg.provider ??= {};
       const provider = (cfg.provider[AI_PROVIDER_ID] ??= {});
       provider.name ??= "SenseNova AI";
-      provider.npm ??= PROTOCOLS.chat.npm;
+      provider.npm ??= wire.npm;
       provider.api ??= baseURL;
       provider.models ??= {};
     },
@@ -233,7 +239,10 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
             rows
               .filter((row) => typeof row.id === "string" && row.id &&
                 (!Array.isArray(row.output_modalities) || row.output_modalities.includes("text")))
-              .map((row) => [row.id, modelOf({ ...row, context: row.context_length, output: row.max_output_length })]),
+              .map((row) => [
+                row.id,
+                modelOf({ ...row, context: row.context_length, output: row.max_output_length }, wire),
+              ]),
           );
         } catch (e) {
           if (e?.status === 401 || e?.status === 403) return {};
@@ -342,8 +351,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
     Number.isFinite(Number(options.loginTimeoutMs)) && Number(options.loginTimeoutMs) > 0
       ? Number(options.loginTimeoutMs)
       : DEFAULT_LOGIN_TIMEOUT_MS;
-  const protocol = Object.hasOwn(PROTOCOLS, options.protocol) ? options.protocol : "chat";
-  const wire = { ...PROTOCOLS[protocol], protocol };
+  const wire = wireOf(options);
   // Image-only models are for magpie's Drawers; OpenCode's provider catalogue
   // stays a chat provider (the upstream convention).
   const hostIsMagpie = Boolean(magpie);
@@ -534,15 +542,18 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
           return Object.fromEntries(
             filtered.map((m) => [
               m.id,
-              modelOf({
-                id: m.id,
-                name: m.name,
-                context: m.contextLength,
-                output: MEASURED_OUTPUT_LIMITS[m.id]?.value ?? m.maxCompletionTokens,
-                input_modalities: m.inputModalities,
-                supported_features: m.supportsTools ? ["tools"] : [],
-                reasoning: m.reasoning,
-              }),
+              modelOf(
+                {
+                  id: m.id,
+                  name: m.name,
+                  context: m.contextLength,
+                  output: MEASURED_OUTPUT_LIMITS[m.id]?.value ?? m.maxCompletionTokens,
+                  input_modalities: m.inputModalities,
+                  supported_features: m.supportsTools ? ["tools"] : [],
+                  reasoning: m.reasoning,
+                },
+                wire,
+              ),
             ]),
           );
         } catch (e) {

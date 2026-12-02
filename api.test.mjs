@@ -75,6 +75,20 @@ test("the listing carries each model's limits, input kinds and effort tiers", as
   expect(models["glm-5.2"].capabilities.input.image).toBe(false)
 })
 
+test("the Token Plan can be declared on the Responses API", async () => {
+  f = fakeSenseNova()
+  serve()
+  const p = await SenseNovaAuthPlugin({}, { protocol: "responses" })
+  const cfg = {}
+  await p.config(cfg)
+  const provider = cfg.provider["sensenova-token-plan"]
+  expect(provider.npm).toBe("@ai-sdk/openai")
+  expect(provider.models["deepseek-flash"].modalities.input).toEqual(["text", "image"])
+  expect(provider.models["glm-5.2"].variants).toEqual({ none: { reasoningEffort: "none" } })
+  const models = await p.provider.models({ id: "sensenova-token-plan", models: {} }, { auth })
+  expect(models["glm-5.2"].variants).toEqual({ none: { reasoningEffort: "none" } })
+})
+
 test("a model the catalogue says doesn't reason gets no effort tiers", () => {
   // the gate is the catalogue's own supported_features, not a hand-kept table:
   // a model that stops reasoning stops offering tiers, with nothing to update

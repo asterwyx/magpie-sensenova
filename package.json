@@ -1,6 +1,6 @@
 {
   "name": "@magpie-community/opencode-sensenova-auth",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "description": "SenseNova Token Plan for mainland China and SenseNova AI for international API keys, in OpenCode and Magpie",
   "type": "module",
   "main": "./opencode.mjs",
@@ -40,8 +40,8 @@
     "name": "SenseNova",
     "icon": "sensenova-color",
     "summary": {
-      "en": "SenseNova (SenseTime 日日新) Token Plan and SenseNova AI: browser or console sign-in reads the credit pools, their 5-hour and 7-day windows and the expiring grants, and serves the plan's own models; the international site uses a pasted API key, a pasted console token, or a local browser sign-in, discovers its models live, and reads its credit pools after either console sign-in.",
-      "zh": "商汤日日新 Token Plan 与 SenseNova AI 国际站：浏览器或控制台登录读取积分池、5 小时 / 7 天窗口与将过期的返赠余额，并直接调用计划内模型；国际站支持粘贴 API Key、粘贴控制台令牌或本地浏览器登录，实时发现模型目录，控制台登录同时读取积分池。"
+      "en": "SenseNova (SenseTime 日日新) Token Plan and SenseNova AI: browser or console sign-in reads the credit pools, their 5-hour and 7-day windows and the expiring grants, and serves the plan's own models; the international site uses a pasted API key, a pasted console token or refresh token, or a local browser sign-in, discovers its models live, and renews console sign-ins that have a refresh token.",
+      "zh": "商汤日日新 Token Plan 与 SenseNova AI 国际站：浏览器或控制台登录读取积分池、5 小时 / 7 天窗口与将过期的返赠余额，并直接调用计划内模型；国际站支持粘贴 API Key、粘贴控制台令牌或 refresh token、本地浏览器登录，实时发现模型目录，有 refresh token 时可自动续期。"
     },
     "maxConcurrency": 1
   }

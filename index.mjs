@@ -615,12 +615,12 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
             de: "Bei Anmeldung automatisch einen API Key erstellen",
           },
           description:
-            "After a browser or account-password sign-in, create a Token Plan API key on the account if this machine has none to reuse.",
+            "After a browser or account-password sign-in, reuse the account's magpie API key or create one if it has none.",
           descriptions: {
-            zh: "浏览器或账号密码登录后，如果这台机器上没有可复用的 Key，就在账号里创建一个。",
-            "zh-TW": "瀏覽器或帳號密碼登入後，如果這台機器上沒有可重用的 Key，就在帳號裡建立一個。",
-            ja: "ブラウザーまたはアカウントパスワードでサインインした後、このマシンに再利用できる Key がなければ、アカウントに 1 つ作成します。",
-            de: "Wenn dieser Rechner nach einer Browser- oder Passwort-Anmeldung keinen wiederverwendbaren Key hat, wird einer auf dem Konto erstellt.",
+            zh: "浏览器或账号密码登录后，复用账号里名为 magpie 的 Key；没有时才创建一个。",
+            "zh-TW": "瀏覽器或帳號密碼登入後，重用帳號裡名為 magpie 的 Key；沒有時才建立一個。",
+            ja: "ブラウザーまたはアカウントパスワードでサインインした後、アカウントの magpie Key を再利用し、なければ作成します。",
+            de: "Nach einer Browser- oder Passwort-Anmeldung wird der magpie-Key des Kontos wiederverwendet oder, falls keiner existiert, erstellt.",
           },
           default: true,
         },
@@ -634,19 +634,19 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
             de: "Alte magpie API Keys löschen",
           },
           description:
-            "Keep the newest two keys this sign-in's account created and delete older ones. Manual keys and keys named for another SenseNova account are never touched; a key whose creation time cannot be read is never deleted; two saved sign-ins of the same account share the prefix.",
+            "Keep this account's newest two magpie keys and delete older ones. Keys with other names and keys whose creation time cannot be read are never deleted.",
           descriptions: {
-            zh: "只保留本账号最新的两个 Key，删除更旧的。手动创建的 Key、以及名字属于别的 SenseNova 账号的 Key 永不删除；创建时间读不出的 Key 也永不删除；同一账号的两条登录记录共用前缀。",
-            "zh-TW": "只保留本帳號最新的兩個 Key，刪除更舊的。手動建立的 Key、以及名字屬於別的 SenseNova 帳號的 Key 永不刪除；建立時間讀不出的 Key 也永不刪除；同一帳號的兩條登入記錄共用前綴。",
-            ja: "このアカウントで最新の 2 本だけを残し、それより古いものを削除します。手動で作った Key、および別の SenseNova アカウント名の Key は絶対に削除しません。作成日時を読めない Key も絶対に削除しません。同じアカウントの 2 つのサインイン記録は同じプレフィックスを共有します。",
-            de: "Behält die zwei neuesten Keys dieses Kontos und löscht ältere. Manuelle Keys und Keys eines anderen SenseNova-Kontos bleiben unberührt; ein Key ohne lesbare Erstellungszeit wird nie gelöscht; zwei gespeicherte Anmeldungen desselben Kontos teilen das Präfix.",
+            zh: "只保留本账号最新的两个 magpie Key，删除更旧的。其他名字的 Key、以及创建时间读不出的 Key 永不删除。",
+            "zh-TW": "只保留本帳號最新的兩個 magpie Key，刪除更舊的。其他名字的 Key、以及建立時間讀不出的 Key 永不刪除。",
+            ja: "このアカウントの最新の 2 つの magpie Key だけを残し、それより古いものを削除します。別名の Key と、作成日時を読めない Key は削除しません。",
+            de: "Behält die zwei neuesten magpie Keys dieses Kontos und löscht ältere. Keys mit anderem Namen und Keys ohne lesbare Erstellungszeit werden nie gelöscht.",
           },
-          confirm: "Old magpie-* keys of this account will be deleted; manual keys and other accounts' keys are kept.",
+          confirm: "Older magpie keys of this account will be deleted; keys with other names are kept.",
           confirms: {
-            zh: "本账号较旧的 magpie-* Key 会被删除；手动创建的和别的账号的 Key 会保留。",
-            "zh-TW": "本帳號較舊的 magpie-* Key 會被刪除；手動建立的和別的帳號的 Key 會保留。",
-            ja: "このアカウントの古い magpie-* Key は削除されます。手動で作った Key と、別のアカウントの Key は保持されます。",
-            de: "Ältere magpie-* Keys dieses Kontos werden gelöscht; manuell erstellte Keys und Keys anderer Konten bleiben erhalten.",
+            zh: "本账号较旧的 magpie Key 会被删除；其他名字的 Key 会保留。",
+            "zh-TW": "本帳號較舊的 magpie Key 會被刪除；其他名字的 Key 會保留。",
+            ja: "このアカウントの古い magpie Key は削除されます。別名の Key は保持されます。",
+            de: "Ältere magpie Keys dieses Kontos werden gelöscht; Keys mit anderem Namen bleiben erhalten.",
           },
         },
       ],
@@ -681,7 +681,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
               opened: true,
               instructions:
                 "A one-off browser window is open. Sign in to the SenseNova console there (password, SMS code or QR code); " +
-                "the plugin captures the redirect and creates an API key named magpie-* on this account (it may reuse or delete older keys it created).",
+                "the plugin captures the redirect and reuses or creates the magpie API key on this account (it may delete older magpie keys).",
               method: "auto",
               async callback() {
                 try {
@@ -690,12 +690,12 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
                   if (!tokens?.access_token) throw new Error("the token response has no access_token");
                   if (!tokens?.refresh_token) throw new Error("the token response has no refresh_token (offline scope missing)");
                   const { username, uid } = identityFromTokens(tokens);
-                  // the same id the account is saved under, so two records of
-                  // one account share their key prefix even without a username
+                  // a stable id for the saved account even when the token
+                  // carries no username
                   const accountId = username || uid || `sensenova-${keyFingerprint(tokens.refresh_token)}`;
                   let apiKey = "";
                   if (createKeyOn()) {
-                    apiKey = await ensureKey(tokens.access_token, accountId, {
+                    apiKey = await ensureKey(tokens.access_token, {
                       baseURL,
                       prune: pruneOn(),
                       log,
@@ -772,7 +772,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
                   const apiKey =
                     apiKeyInput ||
                     (createKeyOn()
-                      ? await ensureKey(t.access, username, { baseURL, prune: pruneOn(), log })
+                      ? await ensureKey(t.access, { baseURL, prune: pruneOn(), log })
                       : "");
                   return {
                     type: "success",

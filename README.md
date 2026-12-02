@@ -6,7 +6,7 @@ SenseNova（商汤日日新）**Token Plan** 的积分额度与模型，接进 O
 
 > 非官方插件，风险自负。本包与商汤无隶属或背书关系。它读取控制台未公开的
 > `pool-usage` 接口，浏览器登录会在本机起一个一次性 Chromium，并会在你自己的
-> 账号里创建（开启清理时也会删除）名为 `magpie` / `magpie-*` 的 API Key。平台没有公开
+> 账号里复用或创建（开启清理时也会删除）名为 `magpie` 的 API Key。平台没有公开
 > 这些接口，随时可能变化或失效。本插件不绕过验证码、限流或任何平台限制。
 
 ## SenseNova AI（国际站）
@@ -47,18 +47,16 @@ SenseNova（商汤日日新）**Token Plan** 的积分额度与模型，接进 O
 | 方式 | 做什么 | 需要 |
 |---|---|---|
 | **浏览器登录（会创建 API Key），首选** | 起一个一次性 Chromium 窗口，在窗口里登录控制台（密码、短信码或扫码均可）。插件在 OAuth 回调落地时截住 `code`，随后复用或创建本账号的 Token Plan API Key | 有 Edge 或 Chrome 的桌面环境 |
-| **账号密码** | 控制台自己的 OIDC 授权码流，密码在本机封成 JWE 后才离开，明文不上网、不落盘。可粘贴一个已有的 API Key；不填时复用或创建一个本机的 `magpie-*` Key | 无（无头可用） |
+| **账号密码** | 控制台自己的 OIDC 授权码流，密码在本机封成 JWE 后才离开，明文不上网、不落盘。可粘贴一个已有的 API Key；不填时复用或创建名为 `magpie` 的 Key | 无（无头可用） |
 | **仅 API Key** | 只用粘贴的 key 服务模型；额度不可见 | 一个 API Key |
 
-登录时创建的 Key（浏览器或账号密码）名为 `magpie-<host>-<账号哈希>-…`：**另一台机器的、
-或另一个 SenseNova 账号的 Key 都不会被复用或删除。** 同一个账号保存了两次时，
-两条记录共用这组 Key。provider 设置里有两个开关：
+登录时创建的 Key（浏览器或账号密码）名为 `magpie`：同一账号再次登录会复用最新的
+可用 Key，没有时才创建一个。provider 设置里有两个开关：
 
-- **Create an API key on sign-in**（默认开）：浏览器或账号密码登录后，若本机
-  没有可复用的 Key，就在账号上创建一个。
-- **Prune old magpie API keys**（默认关）：只保留**本账号**最新的两个
-  `magpie-*` Key，删除更旧的。手动创建的 Key、以及名字属于别的 SenseNova
-  账号的 Key 永不删除；创建时间读不出的 Key 也永不删除。
+- **Create an API key on sign-in**（默认开）：浏览器或账号密码登录后，若账号里
+  没有可复用的 `magpie` Key，就创建一个。
+- **Prune old magpie API keys**（默认关）：只保留**本账号**最新的两个 `magpie`
+  Key，删除更旧的。其他名字的 Key、以及创建时间读不出的 Key 永不删除。
 
 ## 额度
 
@@ -152,10 +150,9 @@ create a Token Plan API key), the console password walk (headless fallback; the
 password is sealed to a JWE before it leaves the machine, and it likewise reuses or
 creates a key), and API key only (models, no credit pools).
 
-Keys created at sign-in are named `magpie-<host>-<account-hash>-…`. Another machine's
-or another SenseNova account's keys are never reused or pruned; two saved sign-ins of
-the same account share the prefix. Two provider options:
-create a key on sign-in (default on), prune old magpie keys (default off,
+Keys created at sign-in are named `magpie`. A saved sign-in reuses that account's
+newest working `magpie` key, and only creates one when none answers. Two provider
+options: create a key on sign-in (default on), prune old magpie keys (default off,
 keeps this account's newest two).
 
 The credit-pool windows carry `notModels` for the dedicated pool's models so a full

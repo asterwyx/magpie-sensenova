@@ -85,7 +85,7 @@ test("a password is sealed into a JWE and the tokens come back", async () => {
 test("a password sign-in with no API key creates one and lists the plan's models", async () => {
   // leaving the optional key blank used to sign in for quota only: the account
   // had no key, so models() listed nothing. The password walk now reuses or
-  // creates a magpie-* key exactly like the browser sign-in does.
+  // creates the magpie key exactly like the browser sign-in does.
   f = fakeSenseNova()
   f.route("GET " + JWKS_PATH, () => json(jwksOf()))
   f.route("GET " + AUTH_PATH, (r) => authRedirect(r))
@@ -95,7 +95,7 @@ test("a password sign-in with no API key creates one and lists the plan's models
   f.route("GET /lite/console/v1/metered/api-keys", () => json({ api_keys: [], total_count: 0 }))
   f.route("POST /lite/console/v1/metered/api-keys", (r) => {
     expect(r.json?.key_type).toBe("API_KEY_TYPE_TOKEN_PLAN")
-    expect(String(r.json?.displayname ?? "")).toStartWith("magpie-")
+    expect(r.json?.displayname).toBe("magpie")
     return json({ id: "k-1", api_key_plain: "sk-new" })
   })
   f.route("GET /models", () =>

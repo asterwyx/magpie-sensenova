@@ -8,7 +8,7 @@ import { fakeSenseNova, json } from "./fake.mjs"
 let f
 afterEach(() => f?.close())
 
-const KEYS_PATH = "/lite/console/v1/metered/api-keys"
+const KEYS_PATH = "/iam/idp/v1/apiKeys"
 
 // a day apart, so "newest two" is unambiguous
 const day = (n) => new Date(Date.UTC(2026, 0, n)).toISOString()

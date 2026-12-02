@@ -92,10 +92,9 @@ test("a password sign-in with no API key creates one and lists the plan's models
   f.route("POST " + IAM_PATH, (r) => iamAccept(r))
   f.route("POST " + TOKEN_PATH, () =>
     json({ access_token: "jwt-123", refresh_token: "r-123", expires_in: 10800 }))
-  f.route("GET /lite/console/v1/metered/api-keys", () => json({ api_keys: [], total_count: 0 }))
-  f.route("POST /lite/console/v1/metered/api-keys", (r) => {
-    expect(r.json?.key_type).toBe("API_KEY_TYPE_TOKEN_PLAN")
-    expect(r.json?.displayname).toBe("magpie")
+  f.route("GET /iam/idp/v1/apiKeys", () => json({ api_keys: [], total_size: 0 }))
+  f.route("POST /iam/idp/v1/apiKeys", (r) => {
+    expect(r.json).toEqual({ displayname: "magpie" })
     return json({ id: "k-1", api_key_plain: "sk-new" })
   })
   f.route("GET /models", () =>
@@ -122,6 +121,24 @@ test("a password sign-in with no API key creates one and lists the plan's models
 
   const models = await p.provider.models({ id: "sensenova-token-plan", models: {} }, { auth: out })
   expect(Object.keys(models)).toEqual(["glm-5.2"])
+})
+
+test("a password sign-in survives a key store that refuses the session", async () => {
+  // The console's key API can answer 404 for a session it cannot map to an
+  // account. That must not turn a working password sign-in into a failed one.
+  f = fakeSenseNova()
+  f.route("GET " + JWKS_PATH, () => json(jwksOf()))
+  f.route("GET " + AUTH_PATH, (r) => authRedirect(r))
+  f.route("POST " + IAM_PATH, (r) => iamAccept(r))
+  f.route("POST " + TOKEN_PATH, () =>
+    json({ access_token: "jwt-123", refresh_token: "r-123", expires_in: 10800 }))
+  f.route("GET /iam/idp/v1/apiKeys", () => json({ message: "未找到账号信息" }, 404))
+
+  const p = await SenseNovaAuthPlugin({ client: { auth: { set: async () => {} } } })
+  const out = await p.auth.methods[1].authorize({ username: "u", password: "secret", apiKey: "" }).callback()
+  expect(out.type).toBe("success")
+  expect(out.apiKey).toBeUndefined()
+  expect(f.seen.some((r) => r.path.includes("metered/api-keys"))).toBe(false)
 })
 
 test("a password the platform refuses is a failed sign-in, its reason kept", async () => {

@@ -772,7 +772,13 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
                   const apiKey =
                     apiKeyInput ||
                     (createKeyOn()
-                      ? await ensureKey(t.access, { baseURL, prune: pruneOn(), log })
+                      ? await ensureKey(t.access, { baseURL, prune: pruneOn(), log }).catch((e) => {
+                          // A key store that refuses this session must not turn
+                          // a working sign-in into a failed one: the account can
+                          // still read its credit pools without a model key.
+                          log("warn", `sensenova: could not prepare an API key during password sign-in (${cleanDetail(e?.message ?? e)}); signing in without models`);
+                          return "";
+                        })
                       : "");
                   return {
                     type: "success",

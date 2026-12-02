@@ -31,6 +31,31 @@ test("OpenCode exposes separate international and mainland providers", async () 
   expect(international.auth.refresh).toBeUndefined()
 })
 
+test("the international provider can speak the Responses API", async () => {
+  server = fakeSenseNova()
+  server.route("GET /v1/models", () =>
+    json({ data: [
+      {
+        id: "sensenova-6.8-flash",
+        context_length: 1048576,
+        max_output_length: 131072,
+        input_modalities: ["text", "image"],
+        output_modalities: ["text"],
+        supported_features: ["tools", "reasoning"],
+      },
+    ] }),
+  )
+  const plugin = await SenseNovaAIAuthPlugin({}, {
+    baseURL: `${server.origin}/v1`,
+    protocol: "responses",
+  })
+  const cfg = {}
+  await plugin.config(cfg)
+  expect(cfg.provider["sensenova-ai"].npm).toBe("@ai-sdk/openai")
+  const models = await plugin.provider.models({}, { auth: { type: "api", key: "sk-responses" } })
+  expect(models["sensenova-6.8-flash"].variants).toEqual({ none: { reasoningEffort: "none" } })
+})
+
 test("an international API key can sign in, list models and call chat completions", async () => {
   server = fakeSenseNova()
   const baseURL = `${server.origin}/v1`

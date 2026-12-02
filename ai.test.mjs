@@ -23,8 +23,9 @@ test("OpenCode exposes separate international and mainland providers", async () 
   })
   expect(cfg.provider["sensenova-token-plan"].api).toBe("https://token.sensenova.cn/v1")
   expect(international.provider.id).toBe(international.auth.provider)
-  expect(international.auth.methods.map((method) => method.type)).toEqual(["oauth", "api", "api"])
+  expect(international.auth.methods.map((method) => method.type)).toEqual(["oauth", "api", "api", "api"])
   expect(international.auth.methods.map((method) => method.label)).toContain("Console token (remote sign-in)")
+  expect(international.auth.methods.map((method) => method.label)).toContain("Refresh token (remote sign-in)")
   expect(international.auth.methods[0].label).toContain("remote")
   expect(typeof international.auth.usage).toBe("function")
   expect(international.auth.refresh).toBeUndefined()
@@ -206,6 +207,93 @@ test("the console-token method takes the token, not a login URL", async () => {
   expect(method.prompts[0].validate("https://platform.sensenova.ai/?code=x")).toBeTruthy()
   expect(method.prompts[0].validate(jwtOf({ sub: "uid-3" }))).toBeUndefined()
   expect(server.seen).toHaveLength(0)
+})
+
+test("a refresh token signs in remotely and keeps both tokens", async () => {
+  server = fakeSenseNova()
+  const access = jwtOf({ ext: { username: "nova-user" }, sub: "uid-4" })
+  server.route("POST /oauth2/token", (request) => {
+    expect(request.form).toMatchObject({
+      grant_type: "refresh_token",
+      client_id: "nova",
+      refresh_token: "r-old",
+    })
+    return json({ access_token: access, refresh_token: "r-new", expires_in: 10800 })
+  })
+  server.route("POST /iam/idp/v1/apiKeys", (request) => {
+    expect(request.headers.get("authorization")).toBe(`Bearer ${access}`)
+    return json({ api_key_plain: "sk-refresh-console" })
+  })
+  const plugin = await SenseNovaAIAuthPlugin({}, {
+    baseURL: `${server.origin}/v1`,
+    consoleOrigin: server.origin,
+  })
+  const method = plugin.auth.methods.find((entry) => entry.label === "Refresh token (remote sign-in)")
+  const result = await method.authorize({ refreshToken: JSON.stringify({ refresh_token: "r-old" }) })
+  expect(result.type).toBe("success")
+  expect(await unseal(result.key)).toBe("sk-refresh-console")
+  expect(await unseal(result.metadata.accessToken)).toBe(access)
+  expect(await unseal(result.metadata.refreshToken)).toBe("r-new")
+})
+
+test("an expired console token is renewed with the stored refresh token", async () => {
+  server = fakeSenseNova()
+  const access = jwtOf({ ext: { username: "nova-user" }, sub: "uid-5" })
+  let reads = 0
+  server.route("GET /lite/console/v1/tokenplan/pool-usage", (request) => {
+    reads++
+    if (reads === 1) return json({ message: "Unauthenticated" }, 401)
+    expect(request.headers.get("authorization")).toBe(`Bearer ${access}`)
+    return json({
+      pools: [{
+        name: "General pool",
+        pool_type: "default",
+        window_5h: { limit: "10", remaining: "4" },
+      }],
+    })
+  })
+  server.route("POST /oauth2/token", (request) => {
+    expect(request.form).toMatchObject({
+      grant_type: "refresh_token",
+      client_id: "nova",
+      refresh_token: "r-old",
+    })
+    return json({ access_token: access, refresh_token: "r-new", expires_in: 10800 })
+  })
+  let saved = null
+  const plugin = await SenseNovaAIAuthPlugin(
+    { client: { auth: { set: async (request) => { saved = request.body } } } },
+    { baseURL: `${server.origin}/v1`, consoleOrigin: server.origin },
+  )
+  const usage = await plugin.auth.usage(() => ({
+    type: "api",
+    key: "sk-account",
+    metadata: { accessToken: "expired-access", refreshToken: "r-old" },
+  }))
+  expect(usage.signIn).toBe("renewed")
+  expect(usage.windows.map((w) => [w.amount, w.limit])).toEqual([[6, 10]])
+  expect(saved.key).toBe("sk-account")
+  expect(await unseal(saved.metadata.accessToken)).toBe(access)
+  expect(await unseal(saved.metadata.refreshToken)).toBe("r-new")
+  expect(server.seen.map((request) => request.path)).toEqual([
+    "/lite/console/v1/tokenplan/pool-usage",
+    "/oauth2/token",
+    "/lite/console/v1/tokenplan/pool-usage",
+  ])
+})
+
+test("a refresh token the platform refuses signs no key in", async () => {
+  server = fakeSenseNova()
+  server.route("POST /oauth2/token", () => json({ error: "invalid_grant", error_description: "revoked" }, 400))
+  const plugin = await SenseNovaAIAuthPlugin({}, {
+    baseURL: `${server.origin}/v1`,
+    consoleOrigin: server.origin,
+  })
+  const method = plugin.auth.methods.find((entry) => entry.label === "Refresh token (remote sign-in)")
+  const result = await method.authorize({ refreshToken: "r-dead" })
+  expect(result.type).toBe("failed")
+  expect(result.error).toContain("refused")
+  expect(server.seen.some((request) => request.path === "/iam/idp/v1/apiKeys")).toBe(false)
 })
 
 test("an expired international console token asks for a fresh browser sign-in", async () => {

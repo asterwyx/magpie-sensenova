@@ -37,7 +37,10 @@ export function fakeSenseNova() {
     jwks: origin + "/.well-known/jwks.json",
     api: origin,
   })
-  Object.assign(AI_ENDPOINTS, { keys: origin + "/iam/idp/v1/apiKeys" })
+  Object.assign(AI_ENDPOINTS, {
+    keys: origin + "/iam/idp/v1/apiKeys",
+    token: origin + "/oauth2/token",
+  })
   return {
     origin,
     seen,

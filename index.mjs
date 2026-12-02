@@ -14,8 +14,11 @@
 import {
   AI_CONSOLE_ORIGIN,
   authorizeAIConsoleToken,
+  authorizeAIRefreshToken,
   completeAISignIn,
   normalizeConsoleToken,
+  normalizeRefreshToken,
+  refreshAIConsoleToken,
 } from "./lib/ai.mjs";
 import { browserCandidates, startConsoleSignIn, startLoginCapture } from "./lib/browser.mjs";
 import { seal, unseal } from "./lib/dpapi.mjs";
@@ -167,6 +170,52 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
       : DEFAULT_QUOTA_TTL_MS;
   const quotaCache = new Map(); // console origin + sealed access -> { at, value }
 
+  const saveAuth = async (body) => {
+    if (typeof client?.auth?.set !== "function") return false;
+    try {
+      await client.auth.set({ path: { id: AI_PROVIDER_ID }, body });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  /** Renew the console access token and read the pools with it. */
+  const renewedUsage = async (auth, refreshToken) => {
+    try {
+      const tokens = await refreshAIConsoleToken(refreshToken);
+      if (!tokens?.access_token) throw new Error("refresh returned no access token");
+      const nextAccess = await seal(tokens.access_token, { log });
+      const nextRefresh = await seal(tokens.refresh_token || refreshToken, { log });
+      const next = { ...auth, metadata: { ...(auth.metadata ?? {}), accessToken: nextAccess, refreshToken: nextRefresh } };
+      if (!(await saveAuth(next))) {
+        return {
+          error: "The console session was renewed, but the new tokens could not be saved; sign in again.",
+          signIn: "kept",
+        };
+      }
+      const value = toUsage(await fetchPoolUsage(tokens.access_token, { origin: consoleOrigin }), {
+        username: auth.username || auth.accountId || "",
+      });
+      const result = {
+        ...value,
+        user: auth.username || auth.accountId || value.user || AI_PROVIDER_ID,
+        signIn: "renewed",
+      };
+      quotaCache.set(`${consoleOrigin}\n${nextAccess}`, { at: Date.now(), value: result });
+      if (quotaCache.size > 8) quotaCache.clear();
+      return result;
+    } catch (e) {
+      if (e?.invalidGrant) {
+        return {
+          error: "The SenseNova AI console refresh token was revoked or expired; capture a fresh one with a console login.",
+          signIn: "expired",
+        };
+      }
+      return { error: cleanDetail(e?.message ?? e), signIn: "kept" };
+    }
+  };
+
   return {
     config: async (cfg) => {
       cfg.provider ??= {};
@@ -258,6 +307,24 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
             return authorizeAIConsoleToken(inputs?.accessToken, { consoleOrigin, log });
           },
         },
+        {
+          type: "api",
+          label: "Refresh token (remote sign-in)",
+          keyless: true,
+          prompts: [
+            {
+              type: "password",
+              key: "refreshToken",
+              message:
+                "SenseNova AI console refresh token (one-time: sign in at platform.sensenova.ai, then DevTools > Network > the /auth/nova/callback response > refresh_token; the whole JSON response also works)",
+              placeholder: "refresh token or callback JSON",
+              validate: (v) => (normalizeRefreshToken(v) ? undefined : "paste the refresh_token from the console callback response"),
+            },
+          ],
+          authorize(inputs) {
+            return authorizeAIRefreshToken(inputs?.refreshToken, { log });
+          },
+        },
         apiKeyMethod({
           label: "API key",
           message: "SenseNova AI API key (platform.sensenova.ai → API Keys)",
@@ -276,9 +343,20 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
         const auth = await getAuth();
         if (auth?.type !== "api") return { error: "Not signed in." };
         const sealedAccess = auth.access || auth.metadata?.accessToken || "";
+        const sealedRefresh = auth.metadata?.refreshToken || "";
+        const refreshToken = async () => {
+          if (!sealedRefresh) return "";
+          try {
+            return await unseal(sealedRefresh);
+          } catch (e) {
+            return "";
+          }
+        };
         if (!sealedAccess) {
+          const token = await refreshToken();
+          if (token) return renewedUsage(auth, token);
           return {
-            error: `SenseNova AI API keys cannot read the balance. Sign in again with Console token (remote sign-in) or Local browser sign-in to show credits here, or check your points in the console: ${consoleOrigin}/console`,
+            error: `SenseNova AI API keys cannot read the balance. Sign in again with Console token (remote sign-in), Refresh token (remote sign-in) or Local browser sign-in to show credits here, or check your points in the console: ${consoleOrigin}/console`,
             signIn: "kept",
           };
         }
@@ -301,8 +379,10 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
           return result;
         } catch (e) {
           if (e?.status === 401 || e?.status === 403) {
+            const token = await refreshToken();
+            if (token) return renewedUsage(auth, token);
             return {
-              error: "The SenseNova AI console session has expired; sign in again with Console token (remote sign-in) or Local browser sign-in to read credits.",
+              error: "The SenseNova AI console session has expired; sign in again with Console token (remote sign-in), Refresh token (remote sign-in) or Local browser sign-in to read credits.",
               signIn: "expired",
             };
           }

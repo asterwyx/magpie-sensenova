@@ -156,6 +156,21 @@ test("a token the console refuses is renewed and the read tried again", async ()
   expect(calls).toBe(2) // refused, renewed, tried again
 })
 
+test("a 403 from the console is renewed like a 401", async () => {
+  f = fakeSenseNova()
+  let calls = 0
+  f.route("GET /lite/console/v1/tokenplan/pool-usage", (r) => {
+    calls++
+    if (r.headers.get("authorization") === "Bearer tok") return json({ code: 16 }, 403)
+    return json({ plan: { name: "Free Plan" }, pools: [pool()] })
+  })
+  f.route("POST " + TOKEN_PATH, () => json({ access_token: "tok2", refresh_token: "r2", expires_in: 3600 }))
+  const u = await usage()
+  expect(u.error).toBeUndefined()
+  expect(u.signIn).toBe("renewed")
+  expect(calls).toBe(2)
+})
+
 test("not signed in says so", async () => {
   const plugin = await SenseNovaAuthPlugin({ client: { auth: { set: async () => {} } } })
   const u = await plugin.auth.usage(async () => ({ type: "oauth" }))

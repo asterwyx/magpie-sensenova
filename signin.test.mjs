@@ -141,6 +141,17 @@ test("a password sign-in survives a key store that refuses the session", async (
   expect(f.seen.some((r) => r.path.includes("metered/api-keys"))).toBe(false)
 })
 
+test("a password sign-in with no refresh token fails instead of saving an unrenewable account", async () => {
+  f = fakeSenseNova()
+  f.route("GET " + JWKS_PATH, () => json(jwksOf()))
+  f.route("GET " + AUTH_PATH, (r) => authRedirect(r))
+  f.route("POST " + IAM_PATH, (r) => iamAccept(r))
+  f.route("POST " + TOKEN_PATH, () => json({ access_token: "jwt-123", expires_in: 10800 }))
+  const out = await signIn()
+  expect(out.type).toBe("failed")
+  expect(out.error).toContain("refresh_token")
+})
+
 test("a password the platform refuses is a failed sign-in, its reason kept", async () => {
   f = fakeSenseNova()
   f.route("GET " + JWKS_PATH, () => json(jwksOf()))

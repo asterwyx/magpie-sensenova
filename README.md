@@ -58,6 +58,9 @@ SenseNova（商汤日日新）**Token Plan** 的积分额度与模型，接进 O
 - **Prune old magpie API keys**（默认关）：只保留**本账号**最新的两个 `magpie`
   Key，删除更旧的。其他名字的 Key、以及创建时间读不出的 Key 永不删除。
 
+账号密码登录必须拿到控制台的 `refresh_token`；服务端不返回时登录会直接失败，
+不会留下一个 access token 过期后读不到额度的账号。
+
 ## 额度
 
 国内站与 `sensenova-ai` 的控制台登录（本地浏览器或远程粘贴控制台令牌）都读

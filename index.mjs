@@ -459,7 +459,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
     }
   };
 
-  /** The usage card, with a 401 recovery that only spends a refresh token once. */
+  /** The usage card, with a 401/403 recovery that only spends a refresh token once. */
   const readUsage = async (getAuth, auth) => {
     const sealed = auth?.access ?? "";
     const hit = quotaCache.get(sealed);
@@ -476,8 +476,8 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
       if (quotaCache.size > 8) quotaCache.clear();
       return value;
     } catch (e) {
-      if (e?.status !== 401) return { error: cleanDetail(e?.message ?? e), signIn: "kept" };
-      // A 401 may be a token the host already renewed; look before spending one.
+      if (e?.status !== 401 && e?.status !== 403) return { error: cleanDetail(e?.message ?? e), signIn: "kept" };
+      // A refused token may be one the host already renewed; look before spending one.
       const now = await getAuth();
       if (now?.access && now.access !== auth.access) {
         try {

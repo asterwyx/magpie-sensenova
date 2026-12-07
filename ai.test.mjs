@@ -3,7 +3,7 @@ import { afterEach, expect, test } from "bun:test"
 import { SenseNovaAIAuthPlugin, SenseNovaAuthPlugin } from "./opencode.mjs"
 import { fakeSenseNova, json, jwtOf } from "./fake.mjs"
 import { AI_CONSOLE_ORIGIN } from "./lib/ai.mjs"
-import { unseal } from "./lib/dpapi.mjs"
+import { seal, unseal } from "./lib/dpapi.mjs"
 import { MODELS_DEV_BASE_URL } from "./lib/models.mjs"
 
 let server
@@ -331,6 +331,76 @@ test("an expired console token is renewed with the stored refresh token", async 
     "/oauth2/token",
     "/lite/console/v1/tokenplan/pool-usage",
   ])
+})
+
+test("a renewal saves auth.access, so the next usage keeps its quota cache", async () => {
+  server = fakeSenseNova()
+  const access = jwtOf({ ext: { username: "nova-user" }, sub: "uid-8" })
+  let renewals = 0
+  server.route("GET /lite/console/v1/tokenplan/pool-usage", (request) => {
+    if (request.headers.get("authorization") !== `Bearer ${access}`) return json({ message: "Unauthenticated" }, 401)
+    return json({
+      pools: [{ name: "General pool", pool_type: "default", window_5h: { limit: "10", remaining: "4" } }],
+    })
+  })
+  server.route("POST /oauth2/token", () => {
+    renewals++
+    return json({ access_token: access, refresh_token: "r-new", expires_in: 10800 })
+  })
+  let signedIn = {
+    type: "api",
+    key: "sk-account",
+    access: "expired-access",
+    metadata: { accessToken: "expired-access", refreshToken: "r-old", username: "nova-user" },
+  }
+  const plugin = await SenseNovaAIAuthPlugin(
+    { client: { auth: { set: async (request) => { signedIn = request.body } } } },
+    { baseURL: `${server.origin}/v1`, consoleOrigin: server.origin },
+  )
+  const first = await plugin.auth.usage(async () => signedIn)
+  expect(first.signIn).toBe("renewed")
+  const second = await plugin.auth.usage(async () => signedIn)
+  expect(second.windows.map((w) => [w.amount, w.limit])).toEqual([[6, 10]])
+  expect(renewals).toBe(1)
+  expect(await unseal(signedIn.access)).toBe(access)
+  expect(await unseal(signedIn.metadata.accessToken)).toBe(access)
+})
+
+test("usage reuses a console token the host already renewed instead of spending the refresh token", async () => {
+  server = fakeSenseNova()
+  const access = jwtOf({ ext: { username: "nova-user" }, sub: "uid-9" })
+  const sealed = await seal(access)
+  server.route("GET /lite/console/v1/tokenplan/pool-usage", (request) => {
+    if (request.headers.get("authorization") !== `Bearer ${access}`) return json({ message: "Unauthenticated" }, 401)
+    return json({
+      pools: [{ name: "General pool", pool_type: "default", window_5h: { limit: "10", remaining: "4" } }],
+    })
+  })
+  const plugin = await SenseNovaAIAuthPlugin({}, {
+    baseURL: `${server.origin}/v1`,
+    consoleOrigin: server.origin,
+  })
+  let reads = 0
+  const usage = await plugin.auth.usage(async () => {
+    reads++
+    if (reads === 1) {
+      return {
+        type: "api",
+        key: "sk-account",
+        access: "stale-access",
+        metadata: { refreshToken: "r-old", username: "nova-user" },
+      }
+    }
+    return {
+      type: "api",
+      key: "sk-account",
+      access: sealed,
+      metadata: { accessToken: sealed, refreshToken: "r-new", username: "nova-user" },
+    }
+  })
+  expect(usage.signIn).toBe("renewed")
+  expect(usage.windows.map((w) => [w.amount, w.limit])).toEqual([[6, 10]])
+  expect(server.seen.some((request) => request.path === "/oauth2/token")).toBe(false)
 })
 
 test("a refresh token the platform refuses signs no key in", async () => {

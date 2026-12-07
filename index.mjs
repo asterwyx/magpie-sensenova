@@ -213,7 +213,11 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
       if (!tokens?.access_token) throw new Error("refresh returned no access token");
       const nextAccess = await seal(tokens.access_token, { log });
       const nextRefresh = await seal(tokens.refresh_token || refreshToken, { log });
-      const next = { ...auth, metadata: { ...(auth.metadata ?? {}), accessToken: nextAccess, refreshToken: nextRefresh } };
+      const next = {
+        ...auth,
+        access: nextAccess,
+        metadata: { ...(auth.metadata ?? {}), accessToken: nextAccess, refreshToken: nextRefresh },
+      };
       if (!(await saveAuth(next))) {
         return {
           error: "The console session was renewed, but the new tokens could not be saved; sign in again.",
@@ -360,6 +364,26 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
           return result;
         } catch (e) {
           if (e?.status === 401 || e?.status === 403) {
+            // A refused token may be one the host already renewed; look before
+            // spending the single-use refresh token.
+            const now = await getAuth();
+            if (now?.access && now.access !== sealedAccess) {
+              try {
+                const value = toUsage(await fetchPoolUsage(await unseal(now.access), { origin: consoleOrigin }), {
+                  username: accountNameOf(now),
+                });
+                const result = {
+                  ...value,
+                  user: accountNameOf(now) || value.user || AI_PROVIDER_ID,
+                  signIn: "renewed",
+                };
+                quotaCache.set(`${consoleOrigin}\n${now.access}`, { at: Date.now(), value: result });
+                if (quotaCache.size > 8) quotaCache.clear();
+                return result;
+              } catch (e2) {
+                return { error: cleanDetail(e2?.message ?? e2), signIn: "kept" };
+              }
+            }
             const token = await refreshToken();
             if (token) return renewedUsage(auth, token);
             return {

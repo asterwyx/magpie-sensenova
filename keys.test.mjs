@@ -8,7 +8,7 @@ import { fakeSenseNova, json } from "./fake.mjs"
 let f
 afterEach(() => f?.close())
 
-const KEYS_PATH = "/iam/idp/v1/apiKeys"
+const KEYS_PATH = "/lite/console/v1/metered/api-keys"
 
 // a day apart, so "newest two" is unambiguous
 const day = (n) => new Date(Date.UTC(2026, 0, n)).toISOString()
@@ -35,6 +35,7 @@ test("pruning keeps the newest two magpie keys and never touches another name", 
   const deleted = await pruneKeys("tok", { log: () => {} })
   expect(deleted).toBe(1)
 
+  expect(f.seen.find((r) => r.method === "GET")?.query.get("key_type")).toBe("API_KEY_TYPE_TOKEN_PLAN")
   const gone = f.seen.filter((r) => r.method === "DELETE").map((r) => r.path.split("/").pop())
   expect(gone).toEqual(["k-oldest"])
 })

@@ -1,10 +1,10 @@
-// The browser sign-in's code exchange. The console's /oauth2/token refuses an
-// authorization_code grant with no state, 400 invalid_request "one nonempty
-// state required" (platform.sensenova.cn, 2026-11-26, a made-up code: the
-// same request with a state gets past that check). The password sign-in's
-// token host (signin.sensecore.cn) and the console's refresh_token grant
-// don't ask for it. The fake answers the same way, and the browser capture
-// is stood in for, so no Chromium starts.
+// The console sign-ins' code exchange. The console's /oauth2/token refuses
+// an authorization_code grant with no state, 400 invalid_request "one
+// nonempty state required" (platform.sensenova.cn, 2026-11-26, a made-up
+// code: the same request with a state gets past that check). Both sign-ins
+// send the state their authorize URL issued; a refresh_token grant does not.
+// The fake answers the same way, and the browser capture is stood in for, so
+// no Chromium starts.
 import "./nonet.mjs"
 import { afterEach, expect, test } from "bun:test"
 import { SenseNovaAuthPlugin, _internal } from "./index.mjs"

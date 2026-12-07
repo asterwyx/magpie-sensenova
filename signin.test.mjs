@@ -68,6 +68,7 @@ test("a password is sealed into a JWE and the tokens come back", async () => {
     expect(r.form?.grant_type).toBe("authorization_code")
     expect(r.form?.code).toBe("auth-code-123")
     expect(r.form?.code_verifier).toBeTruthy()
+    expect(r.form?.state).toBe(authState)
     return json({ access_token: "jwt-123", refresh_token: "r-123", expires_in: 10800 })
   })
   const p = await SenseNovaAuthPlugin({ client: { auth: { set: async () => {} } } })
@@ -92,9 +93,9 @@ test("a password sign-in with no API key creates one and lists the plan's models
   f.route("POST " + IAM_PATH, (r) => iamAccept(r))
   f.route("POST " + TOKEN_PATH, () =>
     json({ access_token: "jwt-123", refresh_token: "r-123", expires_in: 10800 }))
-  f.route("GET /iam/idp/v1/apiKeys", () => json({ api_keys: [], total_size: 0 }))
-  f.route("POST /iam/idp/v1/apiKeys", (r) => {
-    expect(r.json).toEqual({ displayname: "magpie" })
+  f.route("GET /lite/console/v1/metered/api-keys", () => json({ api_keys: [], total_count: 0 }))
+  f.route("POST /lite/console/v1/metered/api-keys", (r) => {
+    expect(r.json).toEqual({ displayname: "magpie", key_type: "API_KEY_TYPE_TOKEN_PLAN" })
     return json({ id: "k-1", api_key_plain: "sk-new" })
   })
   f.route("GET /models", () =>
@@ -123,6 +124,29 @@ test("a password sign-in with no API key creates one and lists the plan's models
   expect(Object.keys(models)).toEqual(["glm-5.2"])
 })
 
+test("a new account whose key list answers 404 still gets a Token Plan key", async () => {
+  // The metered key list has answered 404 before an account has a first key.
+  // That says nothing about the account: creation must still be attempted,
+  // through the Token Plan key endpoint rather than the generic IAM store.
+  f = fakeSenseNova()
+  f.route("GET " + JWKS_PATH, () => json(jwksOf()))
+  f.route("GET " + AUTH_PATH, (r) => authRedirect(r))
+  f.route("POST " + IAM_PATH, (r) => iamAccept(r))
+  f.route("POST " + TOKEN_PATH, () =>
+    json({ access_token: "jwt-123", refresh_token: "r-123", expires_in: 10800 }))
+  f.route("GET /lite/console/v1/metered/api-keys", () => json({ message: "未找到账号信息" }, 404))
+  f.route("POST /lite/console/v1/metered/api-keys", (r) => {
+    expect(r.json).toEqual({ displayname: "magpie", key_type: "API_KEY_TYPE_TOKEN_PLAN" })
+    return json({ id: "k-new", api_key_plain: "sk-token-plan" })
+  })
+
+  const p = await SenseNovaAuthPlugin({ client: { auth: { set: async () => {} } } })
+  const out = await p.auth.methods[1].authorize({ username: "u", password: "secret", apiKey: "" }).callback()
+  expect(out.type).toBe("success")
+  expect(await unseal(out.apiKey)).toBe("sk-token-plan")
+  expect(f.seen.some((r) => r.path.includes("iam/idp/v1/apiKeys"))).toBe(false)
+})
+
 test("a password sign-in survives a key store that refuses the session", async () => {
   // The console's key API can answer 404 for a session it cannot map to an
   // account. That must not turn a working password sign-in into a failed one.
@@ -132,13 +156,13 @@ test("a password sign-in survives a key store that refuses the session", async (
   f.route("POST " + IAM_PATH, (r) => iamAccept(r))
   f.route("POST " + TOKEN_PATH, () =>
     json({ access_token: "jwt-123", refresh_token: "r-123", expires_in: 10800 }))
-  f.route("GET /iam/idp/v1/apiKeys", () => json({ message: "未找到账号信息" }, 404))
+  f.route("GET /lite/console/v1/metered/api-keys", () => json({ message: "未找到账号信息" }, 404))
 
   const p = await SenseNovaAuthPlugin({ client: { auth: { set: async () => {} } } })
   const out = await p.auth.methods[1].authorize({ username: "u", password: "secret", apiKey: "" }).callback()
   expect(out.type).toBe("success")
   expect(out.apiKey).toBeUndefined()
-  expect(f.seen.some((r) => r.path.includes("metered/api-keys"))).toBe(false)
+  expect(f.seen.some((r) => r.path.includes("iam/idp/v1/apiKeys"))).toBe(false)
 })
 
 test("a password sign-in with no refresh token fails instead of saving an unrenewable account", async () => {

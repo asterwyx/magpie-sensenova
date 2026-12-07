@@ -89,6 +89,9 @@ none/low/high/max，`deepseek-v4-flash` none/minimal/low/medium/high/xhigh/max�
 其余会推理的模型给出 `none` / `low` / `high` 三档——这是一套**刻意收窄的通用值**：
 多给一档会在任务中途冒出 400，少给一档只是少一个选项。
 
+Magpie 宿主下列表还包括计划覆盖的绘图模型（如 `sensenova-u1.5-lite`），按目录
+声明输出 `image`，供 Drawers 识别；OpenCode 下不列图像模型。
+
 官方文档列出三种兼容格式：Chat Completions、Anthropic Messages、OpenAI Responses。
 所有对话模型都声明 Chat 与 Messages；Responses 只声明官方表里列出的模型：
 国际站 `sensenova-6.8-flash-lite`，国内站 `sensenova-6.8-flash-lite` /

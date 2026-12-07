@@ -89,6 +89,24 @@ test("the real catalogue's own fields are what the models declare", async () => 
   expect(models["sensenova-u1.5-lite"]).toBeUndefined()
 })
 
+test("a magpie host lists the drawing model as one that outputs images", async () => {
+  // magpie's Drawers pick image models from provider.models, so the live
+  // listing must say what the catalogue says: u1.5-lite draws, it does not chat
+  f = fakeSenseNova()
+  f.route("GET /models", () => json(MODELS))
+  f.route("GET /lite/console/v1/tokenplan/pool-usage", () => json(POOLS))
+  const p = await SenseNovaAuthPlugin({ magpie: {}, client: { auth: { set: async () => {} } } })
+  const models = await p.provider.models({ id: "sensenova-token-plan", models: {} }, { auth })
+  expect(Object.keys(models)).toContain("sensenova-u1.5-lite")
+  expect(models["sensenova-u1.5-lite"].modalities.output).toEqual(["image"])
+  expect(models["sensenova-u1.5-lite"].capabilities.output).toEqual({ image: true })
+  // a chat model keeps the text-only shape
+  expect(models["deepseek-flash"].modalities.output).toEqual(["text"])
+  expect(models["deepseek-flash"].capabilities.output).toEqual({ text: true })
+  // the capability and the flag beside it say the same thing
+  for (const m of Object.values(models)) expect(m.capabilities.toolcall).toBe(m.tool_call)
+})
+
 test("the bootstrap list is a subset of what the plan and catalogue agree on", async () => {
   // config() declares models before any account is read: those ids must be
   // ones a free Token Plan account can actually call, or a cold host would

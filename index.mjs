@@ -612,6 +612,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
                   context: m.contextLength,
                   output: MEASURED_OUTPUT_LIMITS[m.id]?.value ?? m.maxCompletionTokens,
                   input_modalities: m.inputModalities,
+                  output_modalities: m.outputModalities,
                   supported_features: m.supportsTools ? ["tools"] : [],
                   reasoning: m.reasoning,
                   effortLevels: efforts.get(m.id),

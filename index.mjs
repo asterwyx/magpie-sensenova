@@ -38,7 +38,6 @@ import {
 import { poolsOf, toUsage, usageOf } from "./lib/quota.mjs";
 import {
   FALLBACK_MODELS,
-  MEASURED_OUTPUT_LIMITS,
   catalogModels,
   chatModels,
   createCatalog,
@@ -264,21 +263,25 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
         try {
           const apiKey = await apiKeyOf(auth);
           if (!apiKey) return {};
-          const [rows, efforts] = await Promise.all([catalog.raw(apiKey), modelEfforts.load()]);
+          const [models, efforts] = await Promise.all([catalog.load(apiKey), modelEfforts.load()]);
           return Object.fromEntries(
-            rows
-              .filter((row) => typeof row.id === "string" && row.id &&
-                (!Array.isArray(row.output_modalities) || row.output_modalities.includes("text")))
-              .map((row) => [
-                row.id,
+            models
+              .filter((m) => m.outputModalities.includes("text"))
+              .map((m) => [
+                m.id,
                 modelOf(
                   {
-                    ...row,
-                    context: row.context_length,
-                    output: row.max_output_length,
-                    effortLevels: efforts.get(row.id),
+                    id: m.id,
+                    name: m.name,
+                    context: m.contextLength,
+                    output: m.maxCompletionTokens,
+                    input_modalities: m.inputModalities,
+                    output_modalities: m.outputModalities,
+                    supported_features: m.supportsTools ? ["tools"] : [],
+                    reasoning: m.reasoning,
+                    effortLevels: efforts.get(m.id),
                   },
-                  wireFor(AI_PROVIDER_ID, row.id, options),
+                  wireFor(AI_PROVIDER_ID, m.id, options),
                 ),
               ]),
           );
@@ -581,24 +584,11 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
           // is all there is to go on (plugins#1158).
           const covered = auth.type === "api" ? null : await coveredOrThrow();
           if (covered && !covered.size) return {};
-          // the listing reads the catalogue raw: the live row is the authority
-          // for what a model takes (curated knowledge stays in the bootstrap
-          // config, where nothing live has answered yet)
-          const [rawRows, efforts] = await Promise.all([catalog.raw(apiKey), modelEfforts.load()]);
-          const live = catalogModels(
-            rawRows.map((r) => ({
-              id: r.id,
-              name: r.name,
-              contextLength: r.context_length,
-              maxCompletionTokens: r.max_output_length,
-              inputModalities: r.input_modalities,
-              outputModalities: r.output_modalities,
-              reasoning: (r.supported_features ?? []).includes("reasoning"),
-              supportsTools: (r.supported_features ?? []).includes("tools"),
-              efforts: [],
-            })),
-            { images: hostIsMagpie },
-          );
+          // The live row decides visibility (which ids this plan serves);
+          // normalizeModel keeps the documented capabilities for a known id and
+          // lets the live row supply only the current context/output limits.
+          const [models, efforts] = await Promise.all([catalog.load(apiKey), modelEfforts.load()]);
+          const live = catalogModels(models, { images: hostIsMagpie });
           if (!live.length) return fellBack(declared);
           const filtered = covered ? filterByPlan(live, covered) : live;
           if (!filtered.length) return {};
@@ -610,7 +600,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
                   id: m.id,
                   name: m.name,
                   context: m.contextLength,
-                  output: MEASURED_OUTPUT_LIMITS[m.id]?.value ?? m.maxCompletionTokens,
+                  output: m.maxCompletionTokens,
                   input_modalities: m.inputModalities,
                   output_modalities: m.outputModalities,
                   supported_features: m.supportsTools ? ["tools"] : [],

@@ -82,7 +82,9 @@ Flash-Lite。
 
 模型列表是**账号目录 ∩ 计划覆盖**：计划不覆盖的模型（平台会回 403）不会列出。
 DeepSeek 系列的输出上限用实测值（393,216 / 384,000，2026-10-29 在真实账号上
-测到），而不是目录里偏保守的 `max_output_length`。没有 API Key 的账号不列
+测到），而不是目录里偏保守的 `max_output_length`。输入/输出能力以官网文档为准：
+即使 `/v1/models` 只写 `text`，`deepseek-flash` 仍声明图片与视频输入（视频仅
+Chat），`kimi-k3` 仍声明图片输入；接口行只补充上下文与输出上限。没有 API Key 的账号不列
 模型；被平台拒绝的 key 也不列。官方文档逐个写明档位的模型给文档里的档位
 （`kimi-k3` low/medium/high/max，`glm-5.3` low/high/max，`deepseek-flash`
 none/low/high/max，`deepseek-v4-flash` none/minimal/low/medium/high/xhigh/max）；
@@ -163,7 +165,10 @@ keeps this account's newest two).
 
 The credit-pool windows carry `notModels` for the dedicated pool's models so a full
 general pool does not gate Flash-Lite. The model listing is the catalogue
-intersected with the plan's coverage. On Windows credentials are DPAPI-sealed; when
+intersected with the plan's coverage. Capabilities follow the official docs rather
+than the live rows: `deepseek-flash` keeps image and video input (video on Chat) and
+`kimi-k3` keeps image input even though `/v1/models` lists both as text-only; the
+live row only supplies context and output limits. On Windows credentials are DPAPI-sealed; when
 DPAPI refuses (roaming profile, damaged profile, a session without the user's
 credentials) the value is stored in plaintext with a logged reason, and the other
 platforms store plaintext too (the 0.1.x behaviour).

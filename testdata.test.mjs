@@ -62,7 +62,7 @@ test("the real catalogue is filtered to what this account's plan can chat with",
   expect(models["sensenova-u1.5-lite"]).toBeUndefined()
 })
 
-test("the real catalogue's own fields are what the models declare", async () => {
+test("the live catalogue supplies limits while the directory supplies capabilities", async () => {
   f = fakeSenseNova()
   f.route("GET /models", () => json(MODELS))
   f.route("GET /lite/console/v1/tokenplan/pool-usage", () => json(POOLS))
@@ -74,19 +74,44 @@ test("the real catalogue's own fields are what the models declare", async () => 
   // [1, 393216] / [1, 384000]); the catalogue's own numbers would cut an
   // agent's output to a sixth
   const MEASURED = { "deepseek-flash": 393216, "deepseek-v4-flash": 384000 };
+  // what platform.sensenova.cn/docs says each model takes; /v1/models does not
+  // get to shrink it (deepseek-flash and kimi-k3 are listed as text-only there)
+  const DOCUMENTED_INPUT = {
+    "deepseek-flash": ["text", "image", "video"],
+    "deepseek-v4-flash": ["text"],
+    "kimi-k3": ["text", "image"],
+    "glm-5.2": ["text"],
+    "sensenova-6.8-flash-lite": ["text", "image"],
+  }
   for (const id of Object.keys(models)) {
     expect(models[id].limit).toEqual({
       context: byId[id].context_length,
       output: MEASURED[id] ?? byId[id].max_output_length,
     })
-    const takesImage = byId[id].input_modalities.includes("image")
-    expect(models[id].capabilities.input.image).toBe(takesImage)
-    expect(models[id].modalities.input).toEqual(takesImage ? ["text", "image"] : ["text"])
+    expect(models[id].modalities.input).toEqual(DOCUMENTED_INPUT[id])
+    expect(models[id].capabilities.input.image).toBe(DOCUMENTED_INPUT[id].includes("image"))
+    expect(models[id].capabilities.input.video).toBe(DOCUMENTED_INPUT[id].includes("video"))
   }
   // the model that only draws is left out of a chat provider's listing (the
   // browser host would list it for magpie's Drawers; this plugin instance has
   // no magpie input, so the chat convention holds)
   expect(models["sensenova-u1.5-lite"]).toBeUndefined()
+})
+
+test("a text-only live row cannot erase a documented model's image or video input", async () => {
+  // Regression: the raw /v1/models rows for these two advertise text only.
+  // The module rule is capability from the docs, limits from the API.
+  f = fakeSenseNova()
+  f.route("GET /models", () => json(MODELS))
+  f.route("GET /lite/console/v1/tokenplan/pool-usage", () => json(POOLS))
+  const p = await SenseNovaAuthPlugin({ client: { auth: { set: async () => {} } } })
+  const models = await p.provider.models({ id: "sensenova-token-plan", models: {} }, { auth })
+  // deepseek-flash: docs list text + image + video (video on Chat Completions)
+  expect(models["deepseek-flash"].modalities.input).toEqual(["text", "image", "video"])
+  expect(models["deepseek-flash"].capabilities.input).toMatchObject({ image: true, video: true })
+  // kimi-k3: docs list native vision, so image input survives the text-only row
+  expect(models["kimi-k3"].modalities.input).toEqual(["text", "image"])
+  expect(models["kimi-k3"].capabilities.input).toMatchObject({ image: true })
 })
 
 test("a magpie host lists the drawing model as one that outputs images", async () => {

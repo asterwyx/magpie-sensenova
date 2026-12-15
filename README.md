@@ -107,17 +107,20 @@ SenseNova 官方文档的逐模型章节：
 token 上下文，因此本地规格记为 0（不适用），避免被通用默认值显示成 1M。
 6.8 Flash 章节可对照
 [2026-11-10 官方文档快照](https://web.archive.org/web/20261110142538/https://platform.sensenova.cn/docs#model-sensenova-68-flash)
-核对。override 只作用于这些 models.dev 缺失的 id，models.dev 已有数据的模型
-行为不变。
+核对。当前两站官方文档已改列 `sensenova-6.9-flash`，未再列出
+`sensenova-6.8-flash`，也未声明 6.8 Flash 会路由到 6.9 Flash（官方未声明）；
+插件不做自动映射，只在实时 `/v1/models` 仍返回该 ID 时按快照规格列出。
+override 只作用于这些 models.dev 缺失的 id，models.dev 已有数据的模型行为不变。
 
 Magpie 宿主下列表还包括计划覆盖的绘图模型（如 `sensenova-u1.5-lite`），按目录
 声明输出 `image`，供 Drawers 识别；OpenCode 下不列图像模型。
 
 官方文档列出三种兼容格式：Chat Completions、Anthropic Messages、OpenAI Responses。
 所有对话模型都声明 Chat 与 Messages；Responses 只声明官方表里列出的模型：
-国际站 `sensenova-6.8-flash-lite`，国内站 `sensenova-6.8-flash-lite` /
-`deepseek-flash` / `kimi-k3`。这些模型会按客户端请求的格式原样转发；其余模型的
-Responses 请求由 Magpie 翻译成 Chat。`protocol` 选项只决定首选 API，默认 `chat`。
+国际站 `sensenova-6.9-flash` / `sensenova-6.8-flash-lite`，国内站
+`sensenova-6.9-flash` / `sensenova-6.8-flash-lite` / `deepseek-flash` /
+`kimi-k3`。这些模型会按客户端请求的格式原样转发；其余模型的 Responses 请求由
+Magpie 翻译成 Chat。`protocol` 选项只决定首选 API，默认 `chat`。
 Responses 不接收视频输入；推理档位仍按模型声明（`none` / `low` / `high` 等），
 但平台目前只认 `none` 的效果，其余档位会被静默按默认档处理。
 
@@ -208,16 +211,21 @@ image model and the docs publish no token context, so its local context is 0
 rather than the generic 1M default. The 6.8 Flash section can be checked
 against the
 [2026-11-10 docs snapshot](https://web.archive.org/web/20261110142538/https://platform.sensenova.cn/docs#model-sensenova-68-flash).
-The override only covers ids models.dev lacks; models models.dev already lists
-keep their live limits.
+The current docs on both sites now list `sensenova-6.9-flash` instead, no
+longer list `sensenova-6.8-flash`, and do not state that 6.8 Flash routes to
+6.9 Flash (officially undeclared); the plugin does not alias it and only lists
+6.8 Flash when the live `/v1/models` still returns that ID. The override only
+covers ids models.dev lacks; models models.dev already lists keep their live
+limits.
 
 The official docs list three compatible formats: Chat Completions, Anthropic
 Messages, and OpenAI Responses. Every chat model declares Chat and Messages;
-Responses is declared only for the models its docs list: `sensenova-6.8-flash-lite`
-on the international site, and `sensenova-6.8-flash-lite` / `deepseek-flash` /
-`kimi-k3` on the mainland site. Those models relay the client's format as sent;
-other models' Responses requests are translated to Chat by Magpie. The
-`protocol` option only chooses the preferred API (`chat` by default).
+Responses is declared only for the models its docs list: `sensenova-6.9-flash` /
+`sensenova-6.8-flash-lite` on the international site, and `sensenova-6.9-flash` /
+`sensenova-6.8-flash-lite` / `deepseek-flash` / `kimi-k3` on the mainland site.
+Those models relay the client's format as sent; other models' Responses requests
+are translated to Chat by Magpie. The `protocol` option only chooses the
+preferred API (`chat` by default).
 Responses takes no video input. Models keep their declared reasoning tiers
 (`none`, `low`, `high`, and so on), read from models.dev's SenseNova catalogue;
 the platform currently only honors `none` and silently uses the default for the

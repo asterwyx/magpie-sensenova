@@ -128,6 +128,34 @@ test("the listing takes thinking tiers from models.dev's SenseNova catalogue", a
   })
 })
 
+test("models.dev-unlisted models take their documented specs from the local override", async () => {
+  f = fakeSenseNova()
+  // The live rows for these new models omit limits or carry the generic 1M
+  // default. The local override supplies the official docs' values, while a
+  // model models.dev already lists keeps its live limits untouched.
+  const list = {
+    data: [
+      { id: "sensenova-6.9-flash", name: "sensenova-6.9-flash", context_length: 1048576, max_output_length: 65536, input_modalities: ["text"], output_modalities: ["text"], supported_features: ["tools", "reasoning"] },
+      { id: "sensenova-6.8-flash", name: "sensenova-6.8-flash", input_modalities: ["text"], output_modalities: ["text"] },
+      { id: "sensenova-u1.6-lite", name: "sensenova-u1.6-lite", output_modalities: ["image"] },
+      { id: "sensenova-6.8-flash-lite", name: "sensenova-6.8-flash-lite", context_length: 262144, max_output_length: 65536, input_modalities: ["text", "image"], output_modalities: ["text"], supported_features: ["tools", "reasoning"] },
+    ],
+  }
+  serve(list, ["sensenova-6.9-flash", "sensenova-6.8-flash", "sensenova-u1.6-lite", "sensenova-6.8-flash-lite"])
+  const p = await SenseNovaAuthPlugin({ magpie: {}, client: { auth: { set: async () => {} } } })
+  const models = await p.provider.models({ id: "sensenova-token-plan", models: {} }, { auth })
+  expect(models["sensenova-6.9-flash"].limit).toEqual({ context: 1048576, output: 393216 })
+  expect(models["sensenova-6.9-flash"].modalities.input).toEqual(["text", "image"])
+  expect(Object.keys(models["sensenova-6.9-flash"].variants)).toEqual(["none", "low", "high", "max"])
+  expect(models["sensenova-6.8-flash"].limit).toEqual({ context: 1048576, output: 131072 })
+  // U1.6 Lite is image-only; the docs publish no token context, so it gets 0
+  // rather than a fabricated 1M.
+  expect(models["sensenova-u1.6-lite"].limit).toEqual({ context: 0, output: 0 })
+  expect(models["sensenova-u1.6-lite"].modalities.output).toEqual(["image"])
+  // models.dev-covered models keep the live limits.
+  expect(models["sensenova-6.8-flash-lite"].limit).toEqual({ context: 262144, output: 65536 })
+})
+
 test("a model models.dev lists with no effort tiers offers none", async () => {
   f = fakeSenseNova()
   serve()

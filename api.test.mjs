@@ -146,17 +146,10 @@ test("models.dev-unlisted models take their documented specs from the local over
   const models = await p.provider.models({ id: "sensenova-token-plan", models: {} }, { auth })
   expect(models["sensenova-6.9-flash"].limit).toEqual({ context: 1048576, output: 393216 })
   expect(models["sensenova-6.9-flash"].modalities.input).toEqual(["text", "image"])
-  expect(Object.keys(models["sensenova-6.9-flash"].variants)).toEqual([
-    "none",
-    "minimal",
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max",
-  ])
-  expect(models["sensenova-6.9-flash"].variants.minimal).toEqual({ reasoningEffort: "minimal" })
-  expect(models["sensenova-6.9-flash"].variants.xhigh).toEqual({ reasoningEffort: "xhigh" })
+  expect(Object.keys(models["sensenova-6.9-flash"].variants)).toEqual(["none", "low", "high", "max"])
+  expect(models["sensenova-6.9-flash"].variants.minimal).toBeUndefined()
+  expect(models["sensenova-6.9-flash"].variants.medium).toBeUndefined()
+  expect(models["sensenova-6.9-flash"].variants.xhigh).toBeUndefined()
   expect(models["sensenova-6.8-flash"].limit).toEqual({ context: 1048576, output: 131072 })
   expect(Object.keys(models["sensenova-6.8-flash"].variants)).toEqual([
     "minimal",
@@ -172,6 +165,45 @@ test("models.dev-unlisted models take their documented specs from the local over
   expect(models["sensenova-u1.6-lite"].modalities.output).toEqual(["image"])
   // models.dev-covered models keep the live limits.
   expect(models["sensenova-6.8-flash-lite"].limit).toEqual({ context: 262144, output: 65536 })
+})
+
+test("local overrides keep documented tiers when models.dev lists empty efforts", async () => {
+  f = fakeSenseNova()
+  const list = {
+    data: [
+      { id: "sensenova-6.9-flash", name: "sensenova-6.9-flash", input_modalities: ["text"], output_modalities: ["text"] },
+      { id: "sensenova-6.8-flash", name: "sensenova-6.8-flash", input_modalities: ["text"], output_modalities: ["text"] },
+      { id: "glm-5.2", name: "glm-5.2", input_modalities: ["text"], output_modalities: ["text"], supported_features: ["reasoning"] },
+    ],
+  }
+  serve(list, ["sensenova-6.9-flash", "sensenova-6.8-flash", "glm-5.2"])
+  serveModelsDev({
+    providers: {
+      sensenova: {
+        models: {
+          "sensenova-6.9-flash": { reasoning_options: [] },
+          "sensenova-6.8-flash": { reasoning_options: [{ type: "toggle" }] },
+          "glm-5.2": { reasoning_options: [{ type: "toggle" }] },
+        },
+      },
+    },
+  })
+  const p = await SenseNovaAuthPlugin({ magpie: {}, client: { auth: { set: async () => {} } } })
+  const models = await p.provider.models({ id: "sensenova-token-plan", models: {} }, { auth })
+  // The local override is authoritative for these ids: an empty / toggle-only
+  // models.dev row must not short-circuit it into no variants.
+  expect(Object.keys(models["sensenova-6.9-flash"].variants)).toEqual(["none", "low", "high", "max"])
+  expect(Object.keys(models["sensenova-6.8-flash"].variants)).toEqual([
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+  ])
+  // A models.dev-covered model with no effort values keeps its toggle-only result.
+  expect(models["glm-5.2"].capabilities.reasoning).toBe(true)
+  expect(models["glm-5.2"].variants).toBeUndefined()
 })
 
 test("a model models.dev lists with no effort tiers offers none", async () => {
@@ -253,15 +285,7 @@ test("the offline fallback keeps SenseNova's documented tiers", () => {
   expect(tiers("deepseek-flash")).toEqual(["none", "low", "high", "max"])
   expect(tiers("deepseek-v4-flash")).toEqual(["none", "high"])
   expect(tiers("sensenova-6.8-flash")).toEqual(["minimal", "low", "medium", "high", "xhigh", "max"])
-  expect(tiers("sensenova-6.9-flash")).toEqual([
-    "none",
-    "minimal",
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max",
-  ])
+  expect(tiers("sensenova-6.9-flash")).toEqual(["none", "low", "high", "max"])
   expect(normalizeModel({ id: "sensenova-6.8-flash" }).efforts).toEqual([
     "minimal",
     "low",
@@ -271,14 +295,11 @@ test("the offline fallback keeps SenseNova's documented tiers", () => {
     "max",
   ])
   const flash69 = normalizeModel({ id: "sensenova-6.9-flash" })
-  expect(flash69.efforts).toEqual(["none", "minimal", "low", "medium", "high", "xhigh", "max"])
+  expect(flash69.efforts).toEqual(["none", "low", "high", "max"])
   expect(Object.keys(toConfigModel(flash69, { protocol: "chat" }).variants)).toEqual([
     "none",
-    "minimal",
     "low",
-    "medium",
     "high",
-    "xhigh",
     "max",
   ])
   expect(_internal.modelOf({ id: "kimi-k3", name: "k", context: 1, output: 1, reasoning: true }).variants.max).toEqual({ reasoningEffort: "max" })

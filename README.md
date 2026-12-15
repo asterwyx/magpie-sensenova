@@ -94,14 +94,17 @@ none/low/high/max，`deepseek-v4-flash` none/minimal/low/medium/high/xhigh/max�
 models.dev 尚未收录的模型由 `MODEL_OVERRIDES` 提供本地规格，数据取自
 SenseNova 官方文档的逐模型章节：
 [6.8 Flash](https://platform.sensenova.cn/docs#model-sensenova-68-flash)、
-[6.9 Flash](https://platform.sensenova.cn/docs#model-sensenova-69-flash)、
+[6.9 Flash（国内站）](https://platform.sensenova.cn/docs#model-sensenova-69-flash) /
+[6.9 Flash（国际站，口径一致）](https://platform.sensenova.ai/docs#model-sensenova-69-flash)、
 [GLM-5.3](https://platform.sensenova.cn/docs#model-glm-5-3) 和
 [U1.6 Lite](https://platform.sensenova.cn/docs#model-u1-6-lite)。目前覆盖
 `sensenova-6.8-flash`（1M 上下文、131,072 输出，思考不可关闭，档位
 `minimal/low/medium/high/xhigh/max`）、`sensenova-6.9-flash`（1M 上下文、
-393,216 输出）和 `glm-5.3`（1M 上下文、128K 输出）；`sensenova-u1.6-lite`
-是图像生成/编辑模型，官方只发布分辨率，没有 token 上下文，因此本地规格记为 0
-（不适用），避免被通用默认值显示成 1M。6.8 Flash 章节可对照
+393,216 输出，原生档位 `low/high/max`，`minimal→low`、`medium/xhigh→high`
+为服务端映射，`none` 关闭思考，默认 `high`）和 `glm-5.3`（1M 上下文、128K
+输出）；`sensenova-u1.6-lite` 是图像生成/编辑模型，官方只发布分辨率，没有
+token 上下文，因此本地规格记为 0（不适用），避免被通用默认值显示成 1M。
+6.8 Flash 章节可对照
 [2026-11-10 官方文档快照](https://web.archive.org/web/20261110142538/https://platform.sensenova.cn/docs#model-sensenova-68-flash)
 核对。override 只作用于这些 models.dev 缺失的 id，models.dev 已有数据的模型
 行为不变。
@@ -191,14 +194,17 @@ platforms store plaintext too (the 0.1.x behaviour).
 Models models.dev does not publish yet get local specs from `MODEL_OVERRIDES`,
 sourced from the per-model SenseNova doc sections:
 [6.8 Flash](https://platform.sensenova.cn/docs#model-sensenova-68-flash),
-[6.9 Flash](https://platform.sensenova.cn/docs#model-sensenova-69-flash),
+[6.9 Flash (.cn)](https://platform.sensenova.cn/docs#model-sensenova-69-flash) /
+[6.9 Flash (.ai, same wording)](https://platform.sensenova.ai/docs#model-sensenova-69-flash),
 [GLM-5.3](https://platform.sensenova.cn/docs#model-glm-5-3) and
 [U1.6 Lite](https://platform.sensenova.cn/docs#model-u1-6-lite). It covers
 `sensenova-6.8-flash` (1M context, 131,072 output, thinking always on, tiers
 `minimal/low/medium/high/xhigh/max`), `sensenova-6.9-flash` (1M context,
-393,216 output) and `glm-5.3` (1M context, 128K output). `sensenova-u1.6-lite`
-is an image model and the docs publish no token context, so its local context
-is 0 rather than the generic 1M default. The 6.8 Flash section can be checked
+393,216 output, native tiers `low/high/max`, `minimal→low` and
+`medium/xhigh→high` as server-side mappings, `none` disables thinking, default
+`high`) and `glm-5.3` (1M context, 128K output). `sensenova-u1.6-lite` is an
+image model and the docs publish no token context, so its local context is 0
+rather than the generic 1M default. The 6.8 Flash section can be checked
 against the
 [2026-11-10 docs snapshot](https://web.archive.org/web/20261110142538/https://platform.sensenova.cn/docs#model-sensenova-68-flash).
 The override only covers ids models.dev lacks; models models.dev already lists

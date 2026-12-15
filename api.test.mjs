@@ -6,7 +6,7 @@ import "./nonet.mjs"
 import { afterEach, expect, test } from "bun:test"
 import { SenseNovaAuthPlugin, _internal, optionEnabled } from "./index.mjs"
 import { fakeSenseNova, json } from "./fake.mjs"
-import { MODELS_DEV_BASE_URL, normalizeModel } from "./lib/models.mjs"
+import { MODELS_DEV_BASE_URL, normalizeModel, toConfigModel } from "./lib/models.mjs"
 
 let f
 let restoreFetch
@@ -146,7 +146,17 @@ test("models.dev-unlisted models take their documented specs from the local over
   const models = await p.provider.models({ id: "sensenova-token-plan", models: {} }, { auth })
   expect(models["sensenova-6.9-flash"].limit).toEqual({ context: 1048576, output: 393216 })
   expect(models["sensenova-6.9-flash"].modalities.input).toEqual(["text", "image"])
-  expect(Object.keys(models["sensenova-6.9-flash"].variants)).toEqual(["none", "low", "high", "max"])
+  expect(Object.keys(models["sensenova-6.9-flash"].variants)).toEqual([
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+  ])
+  expect(models["sensenova-6.9-flash"].variants.minimal).toEqual({ reasoningEffort: "minimal" })
+  expect(models["sensenova-6.9-flash"].variants.xhigh).toEqual({ reasoningEffort: "xhigh" })
   expect(models["sensenova-6.8-flash"].limit).toEqual({ context: 1048576, output: 131072 })
   expect(Object.keys(models["sensenova-6.8-flash"].variants)).toEqual([
     "minimal",
@@ -243,7 +253,27 @@ test("the offline fallback keeps SenseNova's documented tiers", () => {
   expect(tiers("deepseek-flash")).toEqual(["none", "low", "high", "max"])
   expect(tiers("deepseek-v4-flash")).toEqual(["none", "high"])
   expect(tiers("sensenova-6.8-flash")).toEqual(["minimal", "low", "medium", "high", "xhigh", "max"])
+  expect(tiers("sensenova-6.9-flash")).toEqual([
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+  ])
   expect(normalizeModel({ id: "sensenova-6.8-flash" }).efforts).toEqual([
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+  ])
+  const flash69 = normalizeModel({ id: "sensenova-6.9-flash" })
+  expect(flash69.efforts).toEqual(["none", "minimal", "low", "medium", "high", "xhigh", "max"])
+  expect(Object.keys(toConfigModel(flash69, { protocol: "chat" }).variants)).toEqual([
+    "none",
     "minimal",
     "low",
     "medium",

@@ -67,13 +67,66 @@ test("reuse picks the newest working magpie key and ignores other names", async 
   expect(reused).toBe("sk-new")
 })
 
-test("a full account with no key to reuse is a key_limit error, not a deletion", async () => {
+test("repeated sign-in reuses the same magpie key and creates no new one", async () => {
+  f = fakeSenseNova()
+  const rows = [keyRow("k-one", 1, "sk-existing")]
+  f.route("GET " + KEYS_PATH, () => json({ api_keys: rows, total_count: rows.length }))
+  f.route("GET /models", () => json({ data: [] }))
+
+  expect(await ensureKey("tok", { baseURL: f.origin })).toBe("sk-existing")
+  expect(await ensureKey("tok", { baseURL: f.origin })).toBe("sk-existing")
+  expect(f.seen.filter((r) => r.method === "POST")).toEqual([])
+})
+
+test("a revoked magpie key is replaced by one new unsuffixed magpie key", async () => {
+  f = fakeSenseNova()
+  const rows = [
+    {
+      id: "legacy",
+      displayname: "magpie-1a2b3c4d-99999999-20261101-abcd",
+      api_key: "sk-legacy",
+      create_time: day(3),
+    },
+    keyRow("k-revoked", 2, "sk-revoked"),
+  ]
+  f.route("GET " + KEYS_PATH, () => json({ api_keys: rows, total_count: rows.length }))
+  f.route("GET /models", (r) =>
+    r.headers.get("authorization") === "Bearer sk-created" ? json({ data: [] }) : json({}, 401))
+  f.route("POST " + KEYS_PATH, (r) => {
+    expect(r.json).toEqual({ displayname: "magpie", key_type: "API_KEY_TYPE_TOKEN_PLAN" })
+    return json({ id: "k-created", api_key_plain: "sk-created" })
+  })
+
+  expect(await ensureKey("tok", { baseURL: f.origin })).toBe("sk-created")
+  expect(f.seen.filter((r) => r.method === "POST")).toHaveLength(1)
+  expect(f.seen.filter((r) => r.method === "DELETE")).toEqual([])
+})
+
+test("a full account still reuses a working magpie key without pruning", async () => {
+  f = fakeSenseNova()
+  const rows = Array.from({ length: 20 }, (_, i) =>
+    keyRow(`k-${i + 1}`, i + 1, `sk-revoked-${i + 1}`))
+  rows[0] = keyRow("k-working", 1, "sk-working")
+  f.route("GET " + KEYS_PATH, () => json({ api_keys: rows, total_count: rows.length }))
+  f.route("GET /models", (r) =>
+    r.headers.get("authorization") === "Bearer sk-working" ? json({ data: [] }) : json({}, 401))
+
+  expect(await ensureKey("tok", { baseURL: f.origin, prune: true })).toBe("sk-working")
+  expect(f.seen.filter((r) => r.method === "POST")).toEqual([])
+  expect(f.seen.filter((r) => r.method === "DELETE")).toEqual([])
+})
+
+test("a full account with no reusable key is a key_limit error, not a deletion", async () => {
   f = fakeSenseNova()
   const rows = Array.from({ length: 20 }, (_, i) => keyRow(`k-${i + 1}`, i + 1))
   f.route("GET " + KEYS_PATH, () => json({ api_keys: rows, total_count: 20 }))
   f.route("GET /models", () => json({}, 401))
 
-  const err = await ensureKey("tok", { baseURL: f.origin }).then(() => null, (e) => e)
-  expect(err?.code).toBe("key_limit")
+  for (const prune of [false, true]) {
+    const err = await ensureKey("tok", { baseURL: f.origin, prune }).then(() => null, (e) => e)
+    expect(err?.code).toBe("key_limit")
+    expect(err?.message).toContain("API Keys page")
+  }
+  expect(f.seen.filter((r) => r.method === "POST")).toEqual([])
   expect(f.seen.filter((r) => r.method === "DELETE")).toEqual([])
 })

@@ -6,7 +6,7 @@ import "./nonet.mjs"
 import { afterEach, expect, test } from "bun:test"
 import { SenseNovaAuthPlugin, _internal, optionEnabled } from "./index.mjs"
 import { fakeSenseNova, json } from "./fake.mjs"
-import { MODELS_DEV_BASE_URL } from "./lib/models.mjs"
+import { MODELS_DEV_BASE_URL, normalizeModel } from "./lib/models.mjs"
 
 let f
 let restoreFetch
@@ -148,6 +148,14 @@ test("models.dev-unlisted models take their documented specs from the local over
   expect(models["sensenova-6.9-flash"].modalities.input).toEqual(["text", "image"])
   expect(Object.keys(models["sensenova-6.9-flash"].variants)).toEqual(["none", "low", "high", "max"])
   expect(models["sensenova-6.8-flash"].limit).toEqual({ context: 1048576, output: 131072 })
+  expect(Object.keys(models["sensenova-6.8-flash"].variants)).toEqual([
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+  ])
   // U1.6 Lite is image-only; the docs publish no token context, so it gets 0
   // rather than a fabricated 1M.
   expect(models["sensenova-u1.6-lite"].limit).toEqual({ context: 0, output: 0 })
@@ -234,6 +242,15 @@ test("the offline fallback keeps SenseNova's documented tiers", () => {
   expect(tiers("glm-5.3")).toEqual(["low", "high", "max"])
   expect(tiers("deepseek-flash")).toEqual(["none", "low", "high", "max"])
   expect(tiers("deepseek-v4-flash")).toEqual(["none", "high"])
+  expect(tiers("sensenova-6.8-flash")).toEqual(["minimal", "low", "medium", "high", "xhigh", "max"])
+  expect(normalizeModel({ id: "sensenova-6.8-flash" }).efforts).toEqual([
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+  ])
   expect(_internal.modelOf({ id: "kimi-k3", name: "k", context: 1, output: 1, reasoning: true }).variants.max).toEqual({ reasoningEffort: "max" })
   // a model the table doesn't list keeps the common three
   expect(tiers("glm-5.4")).toEqual(["none", "low", "high"])

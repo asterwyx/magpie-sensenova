@@ -188,7 +188,25 @@ test("a password the platform refuses is a failed sign-in, its reason kept", asy
   const r = m.authorize({ username: "yiheng13", password: "wrong", apiKey: "" })
   const out = await r.callback()
   expect(out.type).toBe("failed")
+  expect(out.error).toContain("the account or password was refused")
   expect(out.error).toContain("invalidAccountOrPassword")
+})
+
+test("a locked or rate-limited password sign-in asks to retry later, not to recheck the password", async () => {
+  f = fakeSenseNova()
+  f.route("GET " + JWKS_PATH, () => json(jwksOf()))
+  f.route("GET " + AUTH_PATH, (r) => authRedirect(r))
+  f.route("POST " + IAM_PATH, () =>
+    json({ message: "TooManyRequests", details: [{ "@type": "x", reason: "accountLocked" }] }, 429),
+  )
+  const p = await SenseNovaAuthPlugin({ client: { auth: { set: async () => {} } } })
+  const r = p.auth.methods[1].authorize({ username: "yiheng13", password: "secret", apiKey: "" })
+  const out = await r.callback()
+  expect(out.type).toBe("failed")
+  expect(out.error).toContain("the account is locked or rate-limited")
+  expect(out.error).toContain("wait a moment and try again")
+  expect(out.error).toContain("accountLocked")
+  expect(out.error).not.toContain("the account or password was refused")
 })
 
 test("a refresh token is renewed, and the new one replaces the old", async () => {

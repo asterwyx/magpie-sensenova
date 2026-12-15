@@ -486,11 +486,56 @@ test("an expired console token without a refresh token asks for a fresh one", as
 test("a refused international key does not list configured models", async () => {
   server = fakeSenseNova()
   server.route("GET /v1/models", () => json({ error: "Authorization Not Found" }, 401))
-  const plugin = await SenseNovaAIAuthPlugin({}, { baseURL: `${server.origin}/v1` })
+  const logs = []
+  const plugin = await SenseNovaAIAuthPlugin(
+    { client: { app: { log: ({ body }) => logs.push(body) } } },
+    { baseURL: `${server.origin}/v1` },
+  )
   const auth = { type: "api", key: "sk-refused" }
   expect(await plugin.auth.methods.find((method) => method.label === "API key").authorize({ apiKey: auth.key })).toEqual({
     type: "failed",
     error: "API key refused (HTTP 401)",
   })
   expect(await plugin.provider.models({ models: { pinned: {} } }, { auth })).toEqual({})
+  expect(logs.some((l) => l.level === "warn" && l.message.includes("API key was refused") && l.message.includes("401"))).toBe(true)
+})
+
+test("a failed international catalogue read keeps the declared models and says why", async () => {
+  server = fakeSenseNova()
+  server.route("GET /v1/models", () => json({ message: "unavailable" }, 500))
+  const logs = []
+  const plugin = await SenseNovaAIAuthPlugin(
+    { client: { app: { log: ({ body }) => logs.push(body) } } },
+    { baseURL: `${server.origin}/v1` },
+  )
+  const given = { pinned: {} }
+  const models = await plugin.provider.models({ models: given }, { auth: { type: "api", key: "sk-test" } })
+  expect(Object.keys(models)).toEqual(["pinned"])
+  expect(logs.some((l) => l.level === "warn" && l.message.includes("keeping the declared models") && l.message.includes("500"))).toBe(true)
+})
+
+test("an empty international catalogue lists no models and says why", async () => {
+  server = fakeSenseNova()
+  server.route("GET /v1/models", () => json({ data: [] }))
+  const logs = []
+  const plugin = await SenseNovaAIAuthPlugin(
+    { client: { app: { log: ({ body }) => logs.push(body) } } },
+    { baseURL: `${server.origin}/v1` },
+  )
+  expect(await plugin.provider.models({ models: { pinned: {} } }, { auth: { type: "api", key: "sk-test" } })).toEqual({})
+  expect(logs.some((l) => l.level === "warn" && l.message.includes("came back empty"))).toBe(true)
+})
+
+test("an international catalogue with no text models lists no models and says why", async () => {
+  server = fakeSenseNova()
+  server.route("GET /v1/models", () =>
+    json({ data: [{ id: "sensenova-u1.6-lite", output_modalities: ["image"] }] }),
+  )
+  const logs = []
+  const plugin = await SenseNovaAIAuthPlugin(
+    { client: { app: { log: ({ body }) => logs.push(body) } } },
+    { baseURL: `${server.origin}/v1` },
+  )
+  expect(await plugin.provider.models({ models: { pinned: {} } }, { auth: { type: "api", key: "sk-test" } })).toEqual({})
+  expect(logs.some((l) => l.level === "warn" && l.message.includes("lists no text-output models"))).toBe(true)
 })

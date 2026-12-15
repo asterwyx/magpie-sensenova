@@ -172,6 +172,39 @@ test("models.dev-unlisted models take their documented specs from the local over
   expect(models["sensenova-6.8-flash-lite"].limit).toEqual({ context: 262144, output: 65536 })
 })
 
+test("6.9 Flash relays Responses on both sites while 6.8 Flash keeps Chat and Messages", async () => {
+  f = fakeSenseNova()
+  const list = {
+    data: [
+      { id: "sensenova-6.9-flash", name: "sensenova-6.9-flash", context_length: 1048576, max_output_length: 65536, input_modalities: ["text"], output_modalities: ["text"], supported_features: ["tools", "reasoning"] },
+      { id: "sensenova-6.8-flash", name: "sensenova-6.8-flash", context_length: 1048576, max_output_length: 131072, input_modalities: ["text"], output_modalities: ["text"], supported_features: ["tools", "reasoning"] },
+    ],
+  }
+  serve(list, ["sensenova-6.9-flash", "sensenova-6.8-flash"])
+  const p = await SenseNovaAuthPlugin({ magpie: {}, client: { auth: { set: async () => {} } } })
+  const models = await p.provider.models({ id: "sensenova-token-plan", models: {} }, { auth })
+  expect(models["sensenova-6.9-flash"].api.npm).toBe("@ai-sdk/openai-compatible")
+  expect(models["sensenova-6.9-flash"].also).toEqual(["@ai-sdk/openai", "@ai-sdk/anthropic"])
+  // The current docs no longer list 6.8 Flash and never declare a 6.8 -> 6.9
+  // routing, so it keeps the Chat + Messages protocols its last official
+  // section declared.
+  expect(models["sensenova-6.8-flash"].also).toEqual(["@ai-sdk/anthropic"])
+
+  const responses = await (await SenseNovaAuthPlugin({}, { protocol: "responses" })).provider.models(
+    { id: "sensenova-token-plan", models: {} },
+    { auth },
+  )
+  expect(responses["sensenova-6.9-flash"].api.npm).toBe("@ai-sdk/openai")
+  expect(responses["sensenova-6.9-flash"].also).toEqual(["@ai-sdk/openai-compatible", "@ai-sdk/anthropic"])
+  expect(responses["sensenova-6.8-flash"].api.npm).toBe("@ai-sdk/openai-compatible")
+
+  f.route("GET /v1/models", () => json(list))
+  const ai = await SenseNovaAIAuthPlugin({}, { baseURL: `${f.origin}/v1` })
+  const aiModels = await ai.provider.models({}, { auth: { type: "api", key: "sk-international" } })
+  expect(aiModels["sensenova-6.9-flash"].also).toEqual(["@ai-sdk/openai", "@ai-sdk/anthropic"])
+  expect(aiModels["sensenova-6.8-flash"].also).toEqual(["@ai-sdk/anthropic"])
+})
+
 test("local overrides keep documented tiers when models.dev lists empty efforts", async () => {
   f = fakeSenseNova()
   const list = {

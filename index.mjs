@@ -63,12 +63,13 @@ const PROTOCOLS = {
   responses: { npm: "@ai-sdk/openai", video: false },
 };
 
-// The models the official docs list for the Responses API: Flash Lite on
-// the international site, and Flash Lite, DeepSeek Flash and Kimi K3 on the
-// mainland site. Every other chat model is Chat Completions / Messages only.
+// The models the official docs list for the Responses API: 6.9 Flash and
+// Flash Lite on the international site, and 6.9 Flash, Flash Lite, DeepSeek
+// Flash and Kimi K3 on the mainland site. Every other chat model is Chat
+// Completions / Messages only.
 const RESPONSES_MODELS = {
-  [PROVIDER_ID]: new Set(["sensenova-6.8-flash-lite", "deepseek-flash", "kimi-k3"]),
-  [AI_PROVIDER_ID]: new Set(["sensenova-6.8-flash-lite"]),
+  [PROVIDER_ID]: new Set(["sensenova-6.9-flash", "sensenova-6.8-flash-lite", "deepseek-flash", "kimi-k3"]),
+  [AI_PROVIDER_ID]: new Set(["sensenova-6.9-flash", "sensenova-6.8-flash-lite"]),
 };
 
 const PROTOCOL_ORDER = ["chat", "responses", "anthropic"];

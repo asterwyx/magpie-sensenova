@@ -4,7 +4,7 @@
 // Everything runs against the local fake.
 import "./nonet.mjs"
 import { afterEach, expect, test } from "bun:test"
-import { SenseNovaAuthPlugin, _internal, optionEnabled } from "./index.mjs"
+import { SenseNovaAIAuthPlugin, SenseNovaAuthPlugin, _internal, optionEnabled } from "./index.mjs"
 import { fakeSenseNova, json } from "./fake.mjs"
 import { MODELS_DEV_BASE_URL, normalizeModel, toConfigModel } from "./lib/models.mjs"
 
@@ -204,6 +204,35 @@ test("local overrides keep documented tiers when models.dev lists empty efforts"
   // A models.dev-covered model with no effort values keeps its toggle-only result.
   expect(models["glm-5.2"].capabilities.reasoning).toBe(true)
   expect(models["glm-5.2"].variants).toBeUndefined()
+})
+
+test("the international listing reports only 6.9 Flash's native tiers", async () => {
+  f = fakeSenseNova()
+  f.route("GET /v1/models", () =>
+    json({
+      data: [
+        { id: "sensenova-6.9-flash", name: "sensenova-6.9-flash", context_length: 1048576, max_output_length: 65536, input_modalities: ["text"], output_modalities: ["text"], supported_features: ["tools", "reasoning"] },
+      ],
+    }),
+  )
+  serveModelsDev({
+    providers: {
+      sensenova: {
+        models: {
+          "sensenova-6.9-flash": {
+            reasoning_options: [{ type: "effort", values: ["none", "minimal", "low", "medium", "high", "xhigh", "max"] }],
+          },
+        },
+      },
+    },
+  })
+  const p = await SenseNovaAIAuthPlugin({}, { baseURL: `${f.origin}/v1` })
+  const models = await p.provider.models({}, { auth: { type: "api", key: "sk-international" } })
+  expect(models["sensenova-6.9-flash"].limit).toEqual({ context: 1048576, output: 393216 })
+  expect(Object.keys(models["sensenova-6.9-flash"].variants)).toEqual(["none", "low", "high", "max"])
+  expect(models["sensenova-6.9-flash"].variants.minimal).toBeUndefined()
+  expect(models["sensenova-6.9-flash"].variants.medium).toBeUndefined()
+  expect(models["sensenova-6.9-flash"].variants.xhigh).toBeUndefined()
 })
 
 test("a model models.dev lists with no effort tiers offers none", async () => {

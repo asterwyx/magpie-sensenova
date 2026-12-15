@@ -15,9 +15,9 @@
 // (2.x's sdk hook doesn't carry the session), magpie's usage and checkin,
 // tools and events.
 //
-// scripts/opencode2.mjs is the one copy that is edited. Every package that
-// has it carries the same bytes as packages/<name>/opencode2.mjs, and
-// scripts/check.mjs fails when a copy differs.
+// This file is this package's one copy of the adapter: it is edited here,
+// in opencode2.mjs, and there is no generated copy elsewhere in the repo
+// to keep in step. opencode2.test.mjs covers the hooks it proxies.
 
 import { readFileSync } from "node:fs"
 import * as v1 from "./opencode.mjs"

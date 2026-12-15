@@ -401,6 +401,21 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
   };
 }
 
+/**
+ * A refused password sign-in: keep the platform's detail, but tell the user
+ * whether retrying can help (locked / rate-limited) or the credentials are wrong.
+ */
+function passwordSignInError(error) {
+  const detail = cleanDetail(error?.message ?? error);
+  if (error?.kind === "retryable") {
+    return `the account is locked or rate-limited; wait a moment and try again (${detail})`;
+  }
+  if (error?.kind === "credential") {
+    return `the account or password was refused; check them and try again (${detail})`;
+  }
+  return detail;
+}
+
 export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {}) {
   const baseURL = providerBaseURL(options.baseURL, ENDPOINTS.api);
   const browserPath = typeof options.browser === "string" && options.browser.trim() ? options.browser.trim() : undefined;
@@ -816,7 +831,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
                     tokenHost: "password",
                   };
                 } catch (e) {
-                  return { type: "failed", error: cleanDetail(e?.message ?? e) };
+                  return { type: "failed", error: passwordSignInError(e) };
                 }
               },
             };

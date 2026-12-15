@@ -264,30 +264,40 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
           const apiKey = await apiKeyOf(auth);
           if (!apiKey) return {};
           const [models, efforts] = await Promise.all([catalog.load(apiKey), modelEfforts.load()]);
+          if (!models.length) {
+            log("warn", "sensenova-ai: the live catalogue came back empty; listing no models");
+            return {};
+          }
+          const chat = models.filter((m) => m.outputModalities.includes("text"));
+          if (!chat.length) {
+            log("warn", "sensenova-ai: the live catalogue lists no text-output models; listing no models");
+            return {};
+          }
           return Object.fromEntries(
-            models
-              .filter((m) => m.outputModalities.includes("text"))
-              .map((m) => [
-                m.id,
-                modelOf(
-                  {
-                    id: m.id,
-                    name: m.name,
-                    context: m.contextLength,
-                    output: m.maxCompletionTokens,
-                    input_modalities: m.inputModalities,
-                    output_modalities: m.outputModalities,
-                    supported_features: m.supportsTools ? ["tools"] : [],
-                    reasoning: m.reasoning,
-                    efforts: m.efforts,
-                    effortLevels: efforts.get(m.id),
-                  },
-                  wireFor(AI_PROVIDER_ID, m.id, options),
-                ),
-              ]),
+            chat.map((m) => [
+              m.id,
+              modelOf(
+                {
+                  id: m.id,
+                  name: m.name,
+                  context: m.contextLength,
+                  output: m.maxCompletionTokens,
+                  input_modalities: m.inputModalities,
+                  output_modalities: m.outputModalities,
+                  supported_features: m.supportsTools ? ["tools"] : [],
+                  reasoning: m.reasoning,
+                  efforts: m.efforts,
+                  effortLevels: efforts.get(m.id),
+                },
+                wireFor(AI_PROVIDER_ID, m.id, options),
+              ),
+            ]),
           );
         } catch (e) {
-          if (e?.status === 401 || e?.status === 403) return {};
+          if (e?.status === 401 || e?.status === 403) {
+            log("warn", `sensenova-ai: the API key was refused (HTTP ${e.status}); listing no models`);
+            return {};
+          }
           log("warn", `sensenova-ai: keeping the declared models (${e?.message ?? e})`);
           return fellBack(declared);
         }
@@ -599,15 +609,24 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
           // has no console token to read the plan with, so what its key lists
           // is all there is to go on (plugins#1158).
           const covered = auth.type === "api" ? null : await coveredOrThrow();
-          if (covered && !covered.size) return {};
+          if (covered && !covered.size) {
+            log("warn", "sensenova: the account's plan covers no models; listing none");
+            return {};
+          }
           // The live row decides visibility (which ids this plan serves);
           // normalizeModel keeps the documented capabilities for a known id and
           // lets the live row supply only the current context/output limits.
           const [models, efforts] = await Promise.all([catalog.load(apiKey), modelEfforts.load()]);
           const live = catalogModels(models, { images: hostIsMagpie });
-          if (!live.length) return fellBack(declared);
+          if (!live.length) {
+            log("warn", "sensenova: the live catalogue lists no usable models; keeping the declared models");
+            return fellBack(declared);
+          }
           const filtered = covered ? filterByPlan(live, covered) : live;
-          if (!filtered.length) return {};
+          if (!filtered.length) {
+            log("warn", "sensenova: the account's plan covers none of the live catalogue models; listing none");
+            return {};
+          }
           return Object.fromEntries(
             filtered.map((m) => [
               m.id,
@@ -630,9 +649,15 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
           );
         } catch (e) {
           // The user's own pins survive a failed listing untouched.
-          if (e?.planFailed && provider?.models && Object.keys(provider.models).length) return provider.models;
+          if (e?.planFailed && provider?.models && Object.keys(provider.models).length) {
+            log("warn", "sensenova: plan read failed; keeping the pinned models");
+            return provider.models;
+          }
           // A 401/403 says this key is refused: advertising models would be a lie.
-          if (e?.status === 401 || e?.status === 403) return {};
+          if (e?.status === 401 || e?.status === 403) {
+            log("warn", `sensenova: the API key was refused (HTTP ${e.status}); listing no models`);
+            return {};
+          }
           log("warn", `sensenova: keeping the declared models (${e?.message ?? e})`);
           return fellBack(declared);
         }

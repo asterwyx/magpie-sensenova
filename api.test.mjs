@@ -73,8 +73,13 @@ function serveModelsDev(payload = MODELS_DEV) {
   }
 }
 
-async function plugin() {
-  return SenseNovaAuthPlugin({ client: { auth: { set: async () => {} } } })
+async function plugin(logs = []) {
+  return SenseNovaAuthPlugin({
+    client: {
+      auth: { set: async () => {} },
+      app: { log: ({ body }) => logs.push(body) },
+    },
+  })
 }
 
 // the host's own default for a lead it isn't told (host.js RENEW_LEAD)
@@ -377,9 +382,11 @@ test("a key the platform has refused lists nothing, not the bootstrap set", asyn
   f = fakeSenseNova()
   serve()
   f.route("GET /models", () => json({ error: "unauthorized" }, 401))
-  const p = await plugin()
+  const logs = []
+  const p = await plugin(logs)
   const given = { "glm-5.2": {} }
   expect(await p.provider.models({ id: "sensenova-token-plan", models: given }, { auth })).toEqual({})
+  expect(logs.some((l) => l.level === "warn" && l.message.includes("API key was refused") && l.message.includes("401"))).toBe(true)
 })
 
 test("a 200 that carries no pools is a failed read, so the bootstrap list stands", async () => {
@@ -389,9 +396,14 @@ test("a 200 that carries no pools is a failed read, so the bootstrap list stands
   f = fakeSenseNova()
   f.route("GET /lite/console/v1/tokenplan/pool-usage", () => json({ plan: { name: "Free Plan" } }))
   f.route("GET /models", () => json(CATALOGUE))
-  const p = await plugin()
+  const logs = []
+  const p = await plugin(logs)
   const given = { "glm-5.2": {} }
   expect(await p.provider.models({ id: "sensenova-token-plan", models: given }, { auth })).toEqual(given)
+  // the pins survive, but the log still says the plan could not be read rather
+  // than that the account has no models
+  expect(logs.some((l) => l.level === "warn" && l.message.includes("plan read failed"))).toBe(true)
+  expect(logs.some((l) => l.message.includes("covers no models"))).toBe(false)
 })
 
 test("an account with no API key advertises no models and serves no chat", async () => {
@@ -445,10 +457,12 @@ test("a plan that names no models lists none, rather than the bootstrap set", as
   f = fakeSenseNova()
   f.route("GET /lite/console/v1/tokenplan/pool-usage", () => json({ plan: { name: "Free Plan" }, pools: [] }))
   f.route("GET /models", () => json(CATALOGUE))
-  const p = await plugin()
+  const logs = []
+  const p = await plugin(logs)
   const given = { "glm-5.2": {} }
   const models = await p.provider.models({ id: "sensenova-token-plan", models: given }, { auth })
   expect(models).toEqual({})
+  expect(logs.some((l) => l.level === "warn" && l.message.includes("plan covers no models"))).toBe(true)
   // it got as far as the plan, and stopped there: the catalogue was never asked
   expect(f.seen.some((r) => r.path.includes("pool-usage"))).toBe(true)
   expect(f.seen.some((r) => r.path === "/models")).toBe(false)
@@ -460,12 +474,26 @@ test("a plan and a catalogue that share no model list none", async () => {
   f = fakeSenseNova()
   f.route("GET /lite/console/v1/tokenplan/pool-usage", () => json(PLAN(["some-model-the-key-isnt-served"])))
   f.route("GET /models", () => json(CATALOGUE))
-  const p = await plugin()
+  const logs = []
+  const p = await plugin(logs)
   const given = { "glm-5.2": {} }
   expect(await p.provider.models({ id: "sensenova-token-plan", models: given }, { auth })).toEqual({})
+  expect(logs.some((l) => l.level === "warn" && l.message.includes("covers none of the live catalogue"))).toBe(true)
   // both were really consulted this time
   expect(f.seen.some((r) => r.path.includes("pool-usage"))).toBe(true)
   expect(f.seen.some((r) => r.path === "/models")).toBe(true)
+})
+
+test("an empty live catalogue keeps the declared models and says why", async () => {
+  f = fakeSenseNova()
+  f.route("GET /lite/console/v1/tokenplan/pool-usage", () => json(PLAN(["glm-5.2"])))
+  f.route("GET /models", () => json({ data: [] }))
+  const logs = []
+  const p = await plugin(logs)
+  const given = { "glm-5.2": {} }
+  const models = await p.provider.models({ id: "sensenova-token-plan", models: given }, { auth })
+  expect(Object.keys(models)).toEqual(["glm-5.2"])
+  expect(logs.some((l) => l.level === "warn" && l.message.includes("live catalogue lists no usable models"))).toBe(true)
 })
 
 test("create_key defaults on outside magpie, where the host has no option", () => {

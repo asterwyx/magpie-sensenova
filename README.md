@@ -91,6 +91,15 @@ none/low/high/max，`deepseek-v4-flash` none/minimal/low/medium/high/xhigh/max�
 其余会推理的模型给出 `none` / `low` / `high` 三档——这是一套**刻意收窄的通用值**：
 多给一档会在任务中途冒出 400，少给一档只是少一个选项。
 
+models.dev 尚未收录的模型由 `MODEL_OVERRIDES` 提供本地规格，数据取自
+[SenseNova 官方文档](https://platform.sensenova.cn/docs)（另见
+[Token Plan 模型清单](https://token.sensetime.com/docs)）。目前覆盖
+`sensenova-6.8-flash`（1M 上下文、131,072 输出）、`sensenova-6.9-flash`
+（1M 上下文、393,216 输出）和 `glm-5.3`（1M 上下文、128K 输出）；
+`sensenova-u1.6-lite` 是图像生成/编辑模型，官方只发布分辨率，没有 token
+上下文，因此本地规格记为 0（不适用），避免被通用默认值显示成 1M。override
+只作用于这些 models.dev 缺失的 id，models.dev 已有数据的模型行为不变。
+
 Magpie 宿主下列表还包括计划覆盖的绘图模型（如 `sensenova-u1.5-lite`），按目录
 声明输出 `image`，供 Drawers 识别；OpenCode 下不列图像模型。
 
@@ -172,6 +181,15 @@ live row only supplies context and output limits. On Windows credentials are DPA
 DPAPI refuses (roaming profile, damaged profile, a session without the user's
 credentials) the value is stored in plaintext with a logged reason, and the other
 platforms store plaintext too (the 0.1.x behaviour).
+
+Models models.dev does not publish yet get local specs from `MODEL_OVERRIDES`,
+sourced from the [SenseNova docs](https://platform.sensenova.cn/docs) (and the
+[Token Plan model list](https://token.sensetime.com/docs)): `sensenova-6.8-flash`
+(1M context, 131,072 output), `sensenova-6.9-flash` (1M context, 393,216 output)
+and `glm-5.3` (1M context, 128K output). `sensenova-u1.6-lite` is an image
+model and the docs publish no token context, so its local context is 0 rather
+than the generic 1M default. The override only covers ids models.dev lacks;
+models models.dev already lists keep their live limits.
 
 The official docs list three compatible formats: Chat Completions, Anthropic
 Messages, and OpenAI Responses. Every chat model declares Chat and Messages;

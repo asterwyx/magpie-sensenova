@@ -97,6 +97,17 @@ const lifetimeOf = (expiresIn) =>
     ? Number(expiresIn) * 1000
     : FALLBACK_TOKEN_LIFETIME_MS;
 
+function passwordLoginFailure(error) {
+  const detail = cleanDetail(error?.message ?? error);
+  if (error?.kind === "retryable") {
+    return `the account is locked, disabled, or rate-limited; wait a while before trying again (${detail})`;
+  }
+  if (error?.kind === "credential") {
+    return `the account or password was refused; check your credentials (${detail})`;
+  }
+  return detail;
+}
+
 /**
  * A provider option: the host's value when it has one, else the fallback.
  * magpie fills the option's default before the plugin reads it; outside
@@ -816,7 +827,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
                     tokenHost: "password",
                   };
                 } catch (e) {
-                  return { type: "failed", error: cleanDetail(e?.message ?? e) };
+                  return { type: "failed", error: passwordLoginFailure(e) };
                 }
               },
             };

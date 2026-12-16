@@ -113,7 +113,8 @@ DeepSeek 系列的输出上限用实测值（393,216 / 384,000，2026-10-29 在�
 Chat），`kimi-k3` 仍声明图片输入；接口行只补充上下文与输出上限。没有 API Key 的账号不列
 模型；被平台拒绝的 key 也不列。官方文档逐个写明档位的模型给文档里的档位
 （`kimi-k3` low/medium/high/max，`glm-5.3` low/high/max，`deepseek-flash`
-none/low/high/max，`deepseek-v4-flash` none/minimal/low/medium/high/xhigh/max）；
+none/low/high/max，`deepseek-v4-flash` none/minimal/low/medium/high/xhigh/max，
+`sensenova-6.8-flash-lite` none/low/medium/high/max）；
 其余会推理的模型给出 `none` / `low` / `high` 三档——这是一套**刻意收窄的通用值**：
 多给一档会在任务中途冒出 400，少给一档只是少一个选项。
 
@@ -128,8 +129,10 @@ SenseNova 官方文档的逐模型章节：
 `minimal/low/medium/high/xhigh/max`）、`sensenova-6.9-flash`（1M 上下文、
 393,216 输出，只上报原生档位 `none/low/high/max`；`minimal→low`、
 `medium/xhigh→high` 为服务端映射，`none` 关闭思考，默认 `high`）和
-`glm-5.3`（1M 上下文、128K 输出）；`sensenova-u1.6-lite` 是图像生成/编辑
-模型，官方只发布分辨率，没有
+`glm-5.3`（1M 上下文、128K 输出）。`sensenova-6.8-flash-lite` 是另一个型号
+（256K 上下文、65,536 输出），规格由实时目录提供，思考档位按官方文档
+`none/low/medium/high/max`，models.dev 漏掉 `max` 时仍以文档表为准。
+`sensenova-u1.6-lite` 是图像生成/编辑模型，官方只发布分辨率，没有
 token 上下文，因此本地规格记为 0（不适用），避免被通用默认值显示成 1M。
 6.8 Flash 章节可对照
 [2026-11-10 官方文档快照](https://web.archive.org/web/20261110142538/https://platform.sensenova.cn/docs#model-sensenova-68-flash)
@@ -269,8 +272,11 @@ sourced from the per-model SenseNova doc sections:
 `minimal/low/medium/high/xhigh/max`), `sensenova-6.9-flash` (1M context,
 393,216 output, native tiers only as `none/low/high/max`; `minimal→low` and
 `medium/xhigh→high` are server-side mappings, `none` disables thinking, default
-`high`) and `glm-5.3` (1M context, 128K output). `sensenova-u1.6-lite` is an
-image model and the docs publish no token context, so its local context is 0
+`high`) and `glm-5.3` (1M context, 128K output). `sensenova-6.8-flash-lite` is
+a separate model (256K context, 65,536 output); its limits come from the live
+catalogue and its effort tiers follow the docs
+`none/low/medium/high/max`, restoring `max` when models.dev omits it.
+`sensenova-u1.6-lite` is an image model and the docs publish no token context, so its local context is 0
 rather than the generic 1M default. The 6.8 Flash section can be checked
 against the
 [2026-11-10 docs snapshot](https://web.archive.org/web/20261110142538/https://platform.sensenova.cn/docs#model-sensenova-68-flash).

@@ -124,7 +124,9 @@ test("a magpie host lists the drawing model as one that outputs images", async (
   const models = await p.provider.models({ id: "sensenova-token-plan", models: {} }, { auth })
   expect(Object.keys(models)).toContain("sensenova-u1.5-lite")
   expect(models["sensenova-u1.5-lite"].modalities.output).toEqual(["image"])
-  expect(models["sensenova-u1.5-lite"].capabilities.output).toEqual({ image: true })
+  expect(models["sensenova-u1.5-lite"].capabilities.output).toEqual({ text: false, image: true })
+  expect(models["sensenova-u1.5-lite"].tool_call).toBe(false)
+  expect(models["sensenova-u1.5-lite"].capabilities.toolcall).toBe(false)
   // a chat model keeps the text-only shape
   expect(models["deepseek-flash"].modalities.output).toEqual(["text"])
   expect(models["deepseek-flash"].capabilities.output).toEqual({ text: true })

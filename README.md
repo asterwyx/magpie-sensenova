@@ -46,7 +46,7 @@ SenseNova（商汤日日新）**Token Plan** 的积分额度与模型，接进 O
 
 | 方式 | 做什么 | 需要 |
 |---|---|---|
-| **浏览器登录（会创建 API Key），首选** | 起一个一次性 Chromium 窗口，在窗口里登录控制台（密码、短信码或扫码均可）。插件在 OAuth 回调落地时截住 `code`，随后复用或创建本账号的 Token Plan API Key | 有 Edge 或 Chrome 的桌面环境 |
+| **浏览器登录（会创建 API Key），首选** | 起一个一次性 Chromium 窗口，在窗口里登录控制台（密码、短信码或扫码均可）。插件在 OAuth 回调落地时截住 `code`，随后复用或创建本账号的 Token Plan API Key | 有 Edge、Chrome、Chromium 或 Brave 的桌面环境（标准安装位置；装了两个及以上时先问用哪个） |
 | **账号密码** | 控制台自己的 OIDC 授权码流，密码在本机封成 JWE 后才离开，明文不上网、不落盘。可粘贴一个已有的 API Key；不填时复用或创建名为 `magpie` 的 Key | 无（无头可用） |
 | **仅 API Key** | 只用粘贴的 key 服务模型；额度不可见 | 一个 API Key |
 
@@ -60,6 +60,20 @@ SenseNova（商汤日日新）**Token Plan** 的积分额度与模型，接进 O
 
 账号密码登录必须拿到控制台的 `refresh_token`；服务端不返回时登录会直接失败，
 不会留下一个 access token 过期后读不到额度的账号。
+
+设置 `SENSENOVA_BROWSER_CDP` 后，浏览器登录改为连接这个专用 Chromium
+（`http(s)://` 或 `ws(s)://`，不能带用户名密码），不再启动本机浏览器。
+每个账号的登录标签页在独立的 `BrowserContext` 里，默认上下文既不读也不写。
+登录时把该上下文里平台域名下的会话 cookie 密封保存；外部 Chromium 重启、
+上下文丢失后，下一次续期用这份会话材料静默重新授权——只有恢复出的身份与
+本账号一致、并且平台用它读过一次额度，才保存新的 `browserContextId`。任何
+一步失败都销毁新上下文，回到原来的刷新令牌流程。
+
+续期凭证的保存会重试三次；仍然失败的新凭证暂存在内存里，下一次使用时补写。
+刷新被并发花掉时，续期在 magpie 的账号锁（`client.auth.lock`）内进行并读取
+锁内含最新已保存凭证；收到 `invalid_grant` 时还会等待并读取其它进程刚保存的
+新凭证，避免把已被其它进程续期的账号误报为掉线（plugins#1909、plugins#332、
+plugins#2156、yetone/magpie#8763）。
 
 ## 额度
 
@@ -113,7 +127,8 @@ token 上下文，因此本地规格记为 0（不适用），避免被通用默
 override 只作用于这些 models.dev 缺失的 id，models.dev 已有数据的模型行为不变。
 
 Magpie 宿主下列表还包括计划覆盖的绘图模型（如 `sensenova-u1.5-lite`），按目录
-声明输出 `image`，供 Drawers 识别；OpenCode 下不列图像模型。
+声明输出 `image`（`capabilities.output` 为 `{ text: false, image: true }`，
+不提供工具调用），供 Drawers 识别；OpenCode 下不列图像模型（plugins#2595）。
 
 官方文档列出三种兼容格式：Chat Completions、Anthropic Messages、OpenAI Responses。
 所有对话模型都声明 Chat 与 Messages；Responses 只声明官方表里列出的模型：
@@ -123,6 +138,15 @@ Magpie 宿主下列表还包括计划覆盖的绘图模型（如 `sensenova-u1.5
 Magpie 翻译成 Chat。`protocol` 选项只决定首选 API，默认 `chat`。
 Responses 不接收视频输入；推理档位仍按模型声明（`none` / `low` / `high` 等），
 但平台目前只认 `none` 的效果，其余档位会被静默按默认档处理。
+
+`context_guard`（默认开）不改写请求体：请求总是先发给厂商，只在上游返回通用
+400（`inference request is invalid`）且提示词估算达到模型声明窗口时，把错误
+改写为 `400 context_length_exceeded` 并保留厂商原文；`context_guard_generous_estimate`
+（默认关）改用偏高的估算。`repair_reasoning_alias`（默认开，独立于
+`context_guard`）修复 magpie#7668：只在支持的 SenseNova 6.8 Flash
+chat-completions 路径上，从同时带 `reasoning` 和 `reasoning_content` 的
+assistant 消息里删掉 `reasoning`、保留 `reasoning_content`；单独的 `reasoning`、
+user/tool 消息、其他模型和路径原样通过。
 
 ## OpenCode 2.x
 
@@ -175,8 +199,10 @@ session; pasted API keys have no console session, so view their balance in the
 [official console overview](https://platform.sensenova.ai/console).
 
 Unofficial. Three sign-in methods produce the same `sensenova-token-plan` account:
-browser sign-in (one-off Chromium, CDP capture of the OAuth redirect, then reuse or
-create a Token Plan API key), the console password walk (headless fallback; the
+browser sign-in (one-off Chromium — Edge, Chrome, Chromium or Brave from its
+standard install location; when two or more are installed it asks which — CDP
+capture of the OAuth redirect, then reuse or create a Token Plan API key), the
+console password walk (headless fallback; the
 password is sealed to a JWE before it leaves the machine, and it likewise reuses or
 creates a key), and API key only (models, no credit pools).
 
@@ -184,6 +210,24 @@ Keys created at sign-in are named `magpie`. A saved sign-in reuses that account'
 newest working `magpie` key, and only creates one when none answers. Two provider
 options: create a key on sign-in (default on), prune old magpie keys (default off,
 keeps this account's newest two).
+
+`SENSENOVA_BROWSER_CDP` switches browser sign-in to that dedicated Chromium
+(`http(s)://` or `ws(s)://`, no credentials in the URL) and never launches a
+local browser. Each account's login tab lives in its own `BrowserContext`; the
+default context is neither read nor written. The platform-host cookies of that
+context are sealed and saved with the account. When the external Chromium
+restarts and the context is gone, the next renewal silently re-authorizes from
+that saved session: a new `browserContextId` is saved only after the recovered
+identity matches this account and the platform serves a request with the
+recovered token. Any failure disposes the new context and falls back to the
+refresh token.
+
+Renewals retry saving three times and hold a failed renewal in memory to write at
+the next use. Renewal runs under magpie's account lock (`client.auth.lock`) and
+reads the newest stored sign-in under it; when `invalid_grant` arrives it waits
+for and reads a newer pair another process just saved instead of reporting the
+account as signed out (plugins#1909, plugins#332, plugins#2156,
+yetone/magpie#8763).
 
 The credit-pool windows carry `notModels` for the dedicated pool's models so a full
 general pool does not gate Flash-Lite. The model listing is the catalogue
@@ -230,6 +274,21 @@ Responses takes no video input. Models keep their declared reasoning tiers
 (`none`, `low`, `high`, and so on), read from models.dev's SenseNova catalogue;
 the platform currently only honors `none` and silently uses the default for the
 rest.
+
+Image-only models such as `sensenova-u1.6-lite` are listed for magpie's Drawers
+with `modalities.output: ["image"]` and `capabilities.output: { text: false,
+image: true }`; they take no tools (plugins#2595).
+
+`context_guard` (default on) never edits a request before sending: HTTP 200 and
+every non-400 response pass through untouched, and only an upstream generic 400
+(`inference request is invalid`) is re-labelled as `400 context_length_exceeded`
+when the prompt estimate reaches the model's declared window, keeping the
+vendor's message. `context_guard_generous_estimate` (default off) classifies
+with the higher estimate. `repair_reasoning_alias` (default on, independent of
+`context_guard`) fixes magpie#7668: on the chat-completions path of the exact
+supported SenseNova 6.8 Flash ids, an assistant message carrying both
+`reasoning` and `reasoning_content` loses only `reasoning`; a lone `reasoning`,
+user/tool messages, other models and other paths pass through untouched.
 
 ## 许可证
 

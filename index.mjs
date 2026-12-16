@@ -24,6 +24,7 @@ import { seal, unseal } from "./lib/dpapi.mjs";
 import { ensureKey } from "./lib/keys.mjs";
 import { createPkce } from "./lib/pkce.mjs";
 import { passwordLogin, walkInternals } from "./lib/password.mjs";
+import { safetyRetryFetch } from "./lib/safety-retry.mjs";
 import {
   ENDPOINTS,
   buildAuthorizeUrl,
@@ -1213,6 +1214,10 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
             )
           : fetch;
         fetch = repairOn ? reasoningAliasFetch(fetch) : fetch;
+        // SenseNova's `safety check failed` 400 is resent at most twice with a
+        // short backoff; every other status and body passes through untouched
+        // and the last vendor error keeps its request id.
+        fetch = safetyRetryFetch(fetch, { log });
         return {
           baseURL,
           apiKey,

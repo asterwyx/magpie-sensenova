@@ -479,6 +479,31 @@ test("the loader serves the models with the key, at the platform's base URL", as
   expect(f.seen.filter((r) => r.path === "/chat/completions").length).toBe(1)
 })
 
+test("the loader resends a safety check 400 and returns the next answer", async () => {
+  f = fakeSenseNova()
+  let calls = 0
+  f.route("POST /chat/completions", () => {
+    calls++
+    if (calls === 1) {
+      return json(
+        { error: { message: "safety check failed", type: "failed_precondition_error", code: "9", param: "9" } },
+        400,
+      )
+    }
+    return json({ choices: [{ message: { role: "assistant", content: "Hello" } }] })
+  })
+  const p = await plugin()
+  const loader = await p.auth.loader(async () => auth)
+  const res = await loader.fetch(`${f.origin}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "sensenova-6.8-flash-lite", messages: [{ role: "user", content: "Hi" }] }),
+  })
+  expect(calls).toBe(2)
+  expect(res.status).toBe(200)
+  expect((await res.json()).choices[0].message.content).toBe("Hello")
+})
+
 test("the renewal lead is where the host reads it", async () => {
   // host.js takes the lead from auth (leadOf(a), a = auth), not from the
   // hooks object: on the wrong side of auth it is silently the host's default

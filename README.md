@@ -161,6 +161,12 @@ SenseNova，HTTP 200 和所有非 400 响应原样透传。只有收到 SenseNov
 一些通用 400，但不会阻断厂商已服务的请求）。守卫只覆盖 `sensenova-*` 模型：
 DeepSeek 的 400 本身已足够具体。
 
+SenseNova 的 `400 safety check failed`（`failed_precondition_error`）会原样重发
+最多 2 次，退避 1s、2s。**该重试基于「内容相关拒绝仍可能瞬时」的假设**，并未
+被证实；它只匹配该错误（HTTP 400 + `failed_precondition_error` + 消息含
+`safety check failed`），其他 4xx/5xx 行为不变；最终仍失败时原样返回厂商响应，
+保留 request id 供排查。
+
 `repair_reasoning_alias`（默认开）修复 magpie#7668：在 SenseNova 6.8 Flash 的
 chat-completions 路径上，发送前从同时带 `reasoning` 和 `reasoning_content` 的
 assistant 消息里删掉 `reasoning`，保留 `reasoning_content`（与 magpie core 一致）。
@@ -288,6 +294,13 @@ reaches the model's declared window is re-labelled `400 context_length_exceeded`
 keeping the vendor's message. The default is the deliberately low estimate;
 `context_guard_generous_estimate` opts into the generous one. The guard covers
 `sensenova-*` models only.
+
+SenseNova's `400 safety check failed` (`failed_precondition_error`) is resent at
+most twice, with 1s and 2s backoff. **This rests on the unverified assumption
+that a content-related rejection may still be transient.** Only that exact error
+(HTTP 400, `failed_precondition_error`, message containing `safety check failed`)
+is matched; other 4xx/5xx behaviour is unchanged, and a final failure returns
+the vendor's response untouched so its request id is kept.
 
 `repair_reasoning_alias` (default on, independent of `context_guard`) fixes
 magpie#7668: on the chat-completions path of SenseNova 6.8 Flash, an assistant

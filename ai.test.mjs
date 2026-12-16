@@ -132,19 +132,22 @@ test("an international API key can sign in, list models and call chat completion
   expect(result.type).toBe("success")
   const auth = { type: "api", key: result.key }
   const loader = await plugin.auth.loader(() => auth)
-  expect(loader).toEqual({ baseURL, apiKey: "sk-international" })
+  expect(loader.baseURL).toBe(baseURL)
+  expect(loader.apiKey).toBe("sk-international")
+  expect(typeof loader.fetch).toBe("function")
   const models = await plugin.provider.models({}, { auth })
   expect(Object.keys(models)).toEqual(["sensenova-6.8-flash"])
   expect(models["sensenova-6.8-flash"].limit).toEqual({ context: 1048576, output: 131072 })
   expect(models["sensenova-6.8-flash"].capabilities.input.image).toBe(true)
   expect(models["sensenova-6.8-flash"].api.npm).toBe("@ai-sdk/openai-compatible")
   expect(models["sensenova-6.8-flash"].also).toEqual(["@ai-sdk/anthropic"])
-  const reply = await fetch(`${loader.baseURL}/chat/completions`, {
+  const reply = await loader.fetch(`${loader.baseURL}/chat/completions`, {
     method: "POST",
     headers: { authorization: `Bearer ${loader.apiKey}`, "content-type": "application/json" },
-    body: JSON.stringify({ model: models["sensenova-6.8-flash"].id, messages: [{ role: "user", content: "Hi" }] }),
+    body: JSON.stringify({ model: models["sensenova-6.8-flash"].id, stream: true, messages: [{ role: "user", content: "Hi" }] }),
   })
   expect((await reply.json()).choices[0].message.content).toBe("Hello")
+  expect(server.seen.at(-1).json.stream_options).toEqual({ include_usage: true })
   expect(server.seen.map((request) => request.path)).toEqual(["/v1/models", "/v1/models", "/v1/chat/completions"])
 })
 

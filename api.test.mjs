@@ -532,6 +532,22 @@ test("the loader resends a safety check 400 and returns the next answer", async 
   expect((await res.json()).choices[0].message.content).toBe("Hello")
 })
 
+test("the loader asks a streamed chat for its final usage, so magpie can time its speed", async () => {
+  f = fakeSenseNova()
+  const p = await plugin()
+  const loader = await p.auth.loader(async () => auth)
+  f.route("POST /chat/completions", () => new Response("ok", { status: 200 }))
+  const ask = (body) => loader.fetch(`${f.origin}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "glm-5.2", messages: [{ role: "user", content: "hi" }], ...body }),
+  })
+  await ask({ stream: true })
+  expect(f.seen.at(-1).json.stream_options).toEqual({ include_usage: true })
+  await ask({})
+  expect(f.seen.at(-1).json.stream_options).toBeUndefined()
+})
+
 test("the renewal lead is where the host reads it", async () => {
   // host.js takes the lead from auth (leadOf(a), a = auth), not from the
   // hooks object: on the wrong side of auth it is silently the host's default

@@ -104,6 +104,15 @@ SenseNova 的 refresh token 是一次性的（Hydra 会轮换），刷新后的�
 商汤先从 Flash-Lite 自己的池扣费，所以通用池用满时不应连带卡住仍有余额的
 Flash-Lite。
 
+## 网关速度与用量
+
+Magpie 的网关、路由和用量页按厂商的 `usage` 计算输出速度。SenseNova 的流式
+Chat Completions 只在请求带 `stream_options: {"include_usage": true}` 时才在
+流的末尾返回 token 数；Magpie 把 Chat 请求原样转给插件时不会替客户端补这个
+字段。插件对经过自己的流式 Chat 请求补上它（客户端已明确写出的
+`include_usage` 不会被改写），所以网关能显示 tok/s 和 token 数。非流式请求和
+Responses / Messages 请求不动；后者本来就带 usage。
+
 ## 模型
 
 模型列表是**账号目录 ∩ 计划覆盖**：计划不覆盖的模型（平台会回 403）不会列出。
@@ -256,6 +265,17 @@ Keys created at sign-in are named `magpie`. A saved sign-in reuses that account'
 newest working `magpie` key, and only creates one when none answers. Two provider
 options: create a key on sign-in (default on), prune old magpie keys (default off,
 keeps this account's newest two).
+
+## Gateway speed and usage
+
+Magpie times output speed on its Gateway, Routing and Usage pages from the
+vendor's `usage`. SenseNova's streamed Chat Completions returns token counts
+only when the request asks for them with
+`stream_options: {"include_usage": true}`, and Magpie relays a Chat body to a
+plugin unchanged. The plugin adds that ask to its own streamed Chat requests
+(an explicit `include_usage` is never overridden), so the gateway can show
+tok/s and token counts. Non-streamed requests and Responses / Messages are
+left alone; those carry usage themselves.
 
 The credit-pool windows carry `notModels` for the dedicated pool's models so a full
 general pool does not gate Flash-Lite. The model listing is the catalogue

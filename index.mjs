@@ -25,6 +25,7 @@ import { ensureKey } from "./lib/keys.mjs";
 import { createPkce } from "./lib/pkce.mjs";
 import { passwordLogin, walkInternals } from "./lib/password.mjs";
 import { safetyRetryFetch } from "./lib/safety-retry.mjs";
+import { streamUsageFetch } from "./lib/stream-usage.mjs";
 import {
   ENDPOINTS,
   buildAuthorizeUrl,
@@ -411,7 +412,10 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
         const auth = await getAuth();
         if (auth?.type !== "api") return {};
         const apiKey = await apiKeyOf(auth);
-        return apiKey ? { baseURL, apiKey } : {};
+        // The gateway times a streamed reply's output speed from the
+        // vendor's final usage block; a relayed Chat request keeps the
+        // client's body, so the plugin asks for that block itself.
+        return apiKey ? { baseURL, apiKey, fetch: streamUsageFetch(globalThis.fetch) } : {};
       },
       async usage(getAuth) {
         const auth = await getAuth();
@@ -1191,11 +1195,14 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
         const auth = await getAuth();
         const apiKey = await apiKeyOf(auth);
         if (!apiKey) return {};
-        // Two independent fetch wrappers:
+        // Four independent fetch wrappers:
         // (1) magpie#7668 reasoning-alias repair before sending, with its own
         //     switch (default on); (2) the context guard re-labels a generic
         //     400 after the vendor replied, using the low estimate by default
-        //     or the generous one when explicitly opted in.
+        //     or the generous one when explicitly opted in; (3) a
+        //     `safety check failed` 400 is resent at most twice; (4) streamed
+        //     Chat requests ask for the vendor's final usage, which magpie
+        //     times their output speed by.
         const repairOn = optionEnabled(magpie, options, "repair_reasoning_alias", true);
         const guardOn = optionEnabled(magpie, options, "context_guard", true);
         const guardGenerous = optionEnabled(magpie, options, "context_guard_generous_estimate", false);
@@ -1218,6 +1225,9 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
         // short backoff; every other status and body passes through untouched
         // and the last vendor error keeps its request id.
         fetch = safetyRetryFetch(fetch, { log });
+        // The streamed Chat usage ask is outermost, so every retry of a body
+        // carries the same `stream_options` as the first send.
+        fetch = streamUsageFetch(fetch);
         return {
           baseURL,
           apiKey,

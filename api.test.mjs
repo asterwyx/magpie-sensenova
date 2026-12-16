@@ -458,7 +458,25 @@ test("the loader serves the models with the key, at the platform's base URL", as
   // itself (host.js sdkHeaders), so the loader only says where and with what
   expect(loader.apiKey).toBe("sk-test")
   expect(loader.baseURL).toBe(f.origin)
-  expect(loader.fetch).toBeUndefined()
+  // The loader supplies a plugin-local context guard (context-guard.mjs). It
+  // sends first and re-labels only a generic 400; the low estimate is the
+  // default.
+  expect(typeof loader.fetch).toBe("function")
+  f.route("POST /chat/completions", () =>
+    json({ error: { message: "inference request is invalid", type: "invalid_request_error" } }, 400),
+  )
+  const res = await loader.fetch(`${f.origin}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "sensenova-6.8-flash-lite", messages: [{ role: "user", content: "x".repeat(2_400_000) }], max_tokens: 1000 }),
+  })
+  expect(res.status).toBe(400)
+  const parsed = await res.json()
+  expect(parsed.error.type).toBe("context_length_exceeded")
+  expect(parsed.error.message).toContain("low estimate")
+  // the vendor really was called: this classified a reply, it did not refuse
+  // before sending
+  expect(f.seen.filter((r) => r.path === "/chat/completions").length).toBe(1)
 })
 
 test("the renewal lead is where the host reads it", async () => {
@@ -570,5 +588,179 @@ test("a key-only account lists what its key serves, with no plan read (plugins#1
   // the model every key 403s stays out too
   expect(Object.keys(models)).not.toContain("deepseek-v4.1-flash")
   expect(poolReads).toBe(0)
+})
+
+// plugins#2595 (cybergy0162): the row SenseNova's live catalogue gives for its
+// U1.6 Lite, as the report quotes it, byte for byte. Its images API draws
+// with it (a PNG); the record said text, so it was listed as a chat model.
+const U16_ROW = JSON.parse(
+  '{"id":"sensenova-u1.6-lite","input_modalities":["text","image"],"output_modalities":["image"],"businesses":["tokenplan","metered"]}',
+)
+
+test("an image model is listed in magpie as giving images, not text (plugins#2595)", async () => {
+  f = fakeSenseNova()
+  serve({ data: [...CATALOGUE.data, U16_ROW] }, ["glm-5.2", "sensenova-6.8-flash-lite", "sensenova-u1.6-lite"])
+  const p = await SenseNovaAuthPlugin({ client: { auth: { set: async () => {} } }, magpie: {} })
+  const models = await p.provider.models({ id: "sensenova-token-plan", models: {} }, { auth })
+  const u = models["sensenova-u1.6-lite"]
+  expect(u).toBeDefined()
+  expect(u.modalities).toEqual({ input: ["text", "image"], output: ["image"] })
+  // what magpie's host reads first: the capabilities' word
+  expect(u.capabilities.output).toEqual({ text: false, image: true })
+  expect(u.capabilities.input).toMatchObject({ text: true, image: true })
+  // the images API takes no tools
+  expect(u.tool_call).toBe(false)
+  expect(u.capabilities.toolcall).toBe(false)
+  expect(u.reasoning).toBe(false)
+  expect(u.variants).toBeUndefined()
+})
+
+test("modelOf gives what the row says it gives, text when it says nothing (plugins#2595)", () => {
+  const draws = _internal.modelOf({
+    id: U16_ROW.id,
+    input_modalities: U16_ROW.input_modalities,
+    output_modalities: U16_ROW.output_modalities,
+  })
+  expect(draws.modalities.output).toEqual(["image"])
+  expect(draws.capabilities.output).toEqual({ text: false, image: true })
+  expect(draws.tool_call).toBe(false)
+  expect(draws.capabilities.toolcall).toBe(false)
+  // nothing said, an empty list, or only kinds no record names: text, as before
+  for (const output_modalities of [undefined, [], ["decisions"]]) {
+    const m = _internal.modelOf({ id: "x", output_modalities })
+    expect(m.modalities.output).toEqual(["text"])
+    expect(m.capabilities.output).toEqual({ text: true })
+    // the capability flag and the plain flag always say the same thing
+    expect(m.capabilities.toolcall).toBe(m.tool_call)
+  }
+  // a model that gives both stays a chat model that also draws
+  const both = _internal.modelOf({ id: "y", output_modalities: ["text", "image"], supported_features: ["tools"] })
+  expect(both.modalities.output).toEqual(["text", "image"])
+  expect(both.capabilities.output).toEqual({ text: true, image: true })
+  expect(both.tool_call).toBe(true)
+})
+
+test("guard scope: only the ambiguous vendor is covered, and off disables it", async () => {
+  const { guardCovers } = await import("./index.mjs")
+  expect(guardCovers("sensenova-6.8-flash-lite", true)).toBe(true)
+  expect(guardCovers("deepseek-flash", true)).toBe(false)
+  expect(guardCovers("sensenova-6.8-flash-lite", false)).toBe(false)
+  expect(guardCovers("vendor/sensenova-6.9-flash", true)).toBe(true)
+  // outside magpie, the fallback decides: guard on
+  const on = optionEnabled(undefined, {}, "context_guard", true)
+  expect(on).toBe(true)
+  // the host value overrides the plugin's fallback
+  expect(optionEnabled({ option: () => false }, { context_guard: true }, "context_guard", true)).toBe(false)
+})
+
+test("guard off still keeps the reasoning repair wrapper (independent switches)", async () => {
+  f = fakeSenseNova()
+  const p = await SenseNovaAuthPlugin(
+    { client: { auth: { set: async () => {} } }, magpie: { option: (_id, key) => (key === "context_guard" ? false : undefined) } },
+    { context_guard: false },
+  )
+  const loader = await p.auth.loader(async () => auth)
+  // The context guard is off but the #7668 repair has its own switch: the
+  // fetch is still wrapped, and the reasoning alias is still dropped.
+  expect(loader.fetch).not.toBe(globalThis.fetch)
+  const assistant = { role: "assistant", content: "", reasoning: "look up", reasoning_content: "look up" }
+  let seen
+  f.route("POST /chat/completions", (req) => {
+    seen = req.json
+    return json({ choices: [] })
+  })
+  await loader.fetch(`${f.origin}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "sensenova-6.8-flash-lite", stream: true, messages: [assistant] }),
+  })
+  expect(seen.messages[0].reasoning).toBeUndefined()
+  expect(seen.messages[0].reasoning_content).toEqual("look up")
+})
+
+test("loader keeps a standalone reasoning field on an assistant tool-call turn", async () => {
+  f = fakeSenseNova()
+  const p = await plugin()
+  const loader = await p.auth.loader(async () => auth)
+  let seen
+  f.route("POST /chat/completions", (req) => {
+    seen = req.json
+    return json({ choices: [] })
+  })
+  const turn = {
+    role: "assistant",
+    content: "",
+    reasoning: "plan A: call get_number",
+    tool_calls: [{ id: "call_1", type: "function", function: { name: "get_number", arguments: "{}" } }],
+  }
+  await loader.fetch(`${f.origin}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "sensenova-6.8-flash-lite", stream: true, messages: [turn] }),
+  })
+  expect(seen.messages[0]).toEqual(turn)
+})
+
+test("the guard judges against the live catalogue window, not the curated fallback", async () => {
+  // The window comes from the live catalogue (10,000 here), not the curated
+  // fallback (sensenova-6.8-flash-lite: 262,144, which would not classify).
+  f = fakeSenseNova()
+  const live = {
+    data: [{ id: "sensenova-6.8-flash-lite", name: "sensenova-6.8-flash-lite", context_length: 10_000, max_output_length: 1000,
+      input_modalities: ["text"], output_modalities: ["text"] }],
+  }
+  serve(live, ["sensenova-6.8-flash-lite"])
+  const p = await plugin()
+  await p.provider.models({ id: "sensenova-token-plan", models: {} }, { auth })
+  const loader = await p.auth.loader(async () => auth)
+  f.route("POST /chat/completions", () =>
+    json({ error: { message: "inference request is invalid", type: "invalid_request_error" } }, 400),
+  )
+  const res = await loader.fetch(`${f.origin}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "sensenova-6.8-flash-lite", messages: [{ role: "user", content: "x".repeat(1_000_000) }], max_tokens: 1000 }),
+  })
+  expect(res.status).toBe(400)
+  expect((await res.json()).error.type).toBe("context_length_exceeded")
+})
+
+test("the guard uses a catalogue changed after the loader was created", async () => {
+  f = fakeSenseNova()
+  let window = 10_000
+  serve({
+    data: [{ id: "sensenova-6.8-flash-lite", name: "sensenova-6.8-flash-lite", context_length: 10_000, max_output_length: 1000,
+      input_modalities: ["text"], output_modalities: ["text"] }],
+  }, ["sensenova-6.8-flash-lite"])
+  const p = await plugin()
+  await p.provider.models({ id: "sensenova-token-plan", models: {} }, { auth })
+  const loader = await p.auth.loader(async () => auth)
+  f.route("POST /chat/completions", () =>
+    json({ error: { message: "inference request is invalid", type: "invalid_request_error" } }, 400),
+  )
+  const send = () => loader.fetch(`${f.origin}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    // 800k chars at the run cap of 8 = 100,000 low-estimate tokens. Over a
+    // 10,000 window, under a 200,000 window.
+    body: JSON.stringify({ model: "sensenova-6.8-flash-lite", messages: [{ role: "user", content: "x".repeat(800_000) }], max_tokens: 1000 }),
+  })
+  expect((await (await send()).json()).error.type).toBe("context_length_exceeded")
+  // Refresh the catalogue AFTER the loader exists; a once-at-loader-time read
+  // would still use 10,000 and keep classifying this request.
+  window = 200_000
+  f.route("GET /models", () => json({
+    data: [{ id: "sensenova-6.8-flash-lite", name: "sensenova-6.8-flash-lite", context_length: window, max_output_length: 1000,
+      input_modalities: ["text"], output_modalities: ["text"] }],
+  }))
+  // a new API key gives the catalog a fresh bucket, so the refreshed row is read
+  const freshAuth = { ...auth, apiKey: "sk-refreshed" }
+  await p.provider.models({ id: "sensenova-token-plan", models: {} }, { auth: freshAuth })
+  const later = await loader.fetch(`${f.origin}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "sensenova-6.8-flash-lite", messages: [{ role: "user", content: "x".repeat(800_000) }], max_tokens: 1000 }),
+  })
+  expect((await later.json()).error.type).toBe("invalid_request_error")
 })
 

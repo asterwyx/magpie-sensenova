@@ -46,7 +46,7 @@ SenseNova（商汤日日新）**Token Plan** 的积分额度与模型，接进 O
 
 | 方式 | 做什么 | 需要 |
 |---|---|---|
-| **浏览器登录（会创建 API Key），首选** | 起一个一次性 Chromium 窗口，在窗口里登录控制台（密码、短信码或扫码均可）。插件在 OAuth 回调落地时截住 `code`，随后复用或创建本账号的 Token Plan API Key | 有 Edge 或 Chrome 的桌面环境 |
+| **浏览器登录（会创建 API Key），首选** | 起一个一次性 Chromium 窗口，在窗口里登录控制台（密码、短信码或扫码均可）。插件在 OAuth 回调落地时截住 `code`，随后复用或创建本账号的 Token Plan API Key | 有 Edge、Chrome、Chromium 或 Brave 的桌面环境（标准安装位置；装了两个及以上时先问用哪个） |
 | **账号密码** | 控制台自己的 OIDC 授权码流，密码在本机封成 JWE 后才离开，明文不上网、不落盘。可粘贴一个已有的 API Key；不填时复用或创建名为 `magpie` 的 Key | 无（无头可用） |
 | **仅 API Key** | 只用粘贴的 key 服务模型；额度不可见 | 一个 API Key |
 
@@ -60,6 +60,32 @@ SenseNova（商汤日日新）**Token Plan** 的积分额度与模型，接进 O
 
 账号密码登录必须拿到控制台的 `refresh_token`；服务端不返回时登录会直接失败，
 不会留下一个 access token 过期后读不到额度的账号。
+
+设置 `SENSENOVA_BROWSER_CDP` 后，浏览器登录改为连接这个专用 Chromium
+（`http(s)://` 或 `ws(s)://`，不能带用户名密码），不再启动本机浏览器。
+每个账号的登录标签页在独立的 `BrowserContext` 里，默认上下文既不读也不写。
+登录时把该上下文里平台域名下的会话 cookie 密封保存为 `browserSession`，
+`metadata` 只记 `browserContextId`。外部 Chromium 重启、上下文丢失后，
+下一次续期用这份会话材料静默重新授权——只有恢复出的身份与本账号一致、
+并且平台用它读过一次额度，才保存新的 `browserContextId`。任何一步失败都销毁
+新上下文，回到原来的刷新令牌流程。
+
+## 续期
+
+SenseNova 的 refresh token 是一次性的（Hydra 会轮换），刷新后的新凭证必须可靠
+持久化，否则重启或上游拒绝时会掉线。插件做了这些保护：
+
+- **保存重试**：写回新凭证失败时最多重试 3 次，仍失败则记 error 日志，而不是
+  假定旧 token 还能用。
+- **失败凭证补写**：保存失败的新凭证暂存在内存（按被消耗的 refresh token 索引），
+  下次使用同一账号时再补写；期间 `auth.refresh` 被要求续期同一旧凭证时直接交出
+  这份新凭证，避免二次消耗。
+- **续期互斥锁**：额度读取遇到 401/403 要在插件内续期时，持有 magpie 的账号续期
+  锁（`client.auth.lock`），避免多个 magpie 进程同时花掉同一个一次性 refresh
+  token——Hydra 判定重放后会吊销整个登录态。没有锁的宿主（OpenCode 或旧版
+  magpie）按原行为续期。
+- **重放检测**：续期返回 `invalid_grant` 时，先等待并重读存储；若其它进程已保存
+  更新的凭证就直接使用它，而不是误报掉线。
 
 ## 额度
 
@@ -113,7 +139,8 @@ token 上下文，因此本地规格记为 0（不适用），避免被通用默
 override 只作用于这些 models.dev 缺失的 id，models.dev 已有数据的模型行为不变。
 
 Magpie 宿主下列表还包括计划覆盖的绘图模型（如 `sensenova-u1.5-lite`），按目录
-声明输出 `image`，供 Drawers 识别；OpenCode 下不列图像模型。
+声明输出 `image`（`capabilities.output: { text: false, image: true }`，不提供
+工具），供 Drawers 识别；OpenCode 下不列图像模型。
 
 官方文档列出三种兼容格式：Chat Completions、Anthropic Messages、OpenAI Responses。
 所有对话模型都声明 Chat 与 Messages；Responses 只声明官方表里列出的模型：
@@ -123,6 +150,22 @@ Magpie 宿主下列表还包括计划覆盖的绘图模型（如 `sensenova-u1.5
 Magpie 翻译成 Chat。`protocol` 选项只决定首选 API，默认 `chat`。
 Responses 不接收视频输入；推理档位仍按模型声明（`none` / `low` / `high` 等），
 但平台目前只认 `none` 的效果，其余档位会被静默按默认档处理。
+
+## 上下文守卫与推理别名
+
+`context_guard`（默认开）不改请求体，也不在发送前拦截：请求总是先发给
+SenseNova，HTTP 200 和所有非 400 响应原样透传。只有收到 SenseNova 的通用 400
+（`inference request is invalid`）且对提示词的估算达到模型声明窗口时，才把错误
+改写为 `400 context_length_exceeded` 并保留厂商原文。默认使用刻意偏低的低估
+估算；打开 `context_guard_generous_estimate` 改用高估（偏向召回率，可能多改写
+一些通用 400，但不会阻断厂商已服务的请求）。守卫只覆盖 `sensenova-*` 模型：
+DeepSeek 的 400 本身已足够具体。
+
+`repair_reasoning_alias`（默认开）修复 magpie#7668：在 SenseNova 6.8 Flash 的
+chat-completions 路径上，发送前从同时带 `reasoning` 和 `reasoning_content` 的
+assistant 消息里删掉 `reasoning`，保留 `reasoning_content`（与 magpie core 一致）。
+单独的 `reasoning`、user/tool 消息、其他模型和其他路径原样通过。它独立于
+`context_guard`，关掉守卫不影响此项。
 
 ## OpenCode 2.x
 
@@ -135,7 +178,8 @@ Responses 不接收视频输入；推理档位仍按模型声明（`none` / `low
 Windows 上用 DPAPI 密封后再保存（`dpapi:…`），只有你自己的 Windows 用户能读。
 Windows 上 DPAPI 不可用时（漫游配置、损坏的 profile、没有用户凭据的会话）回退
 明文并记录原因，账号不会因此刷新失败。其他平台没有 DPAPI，按 0.1.x 的做法存明文
-（magpie 把它放在你自己的数据目录里）。
+（magpie 把它放在你自己的数据目录里）。外部登录的会话 cookie 同样密封在
+`browserSession` 里；`metadata` 只有 `browserContextId`，不含凭据。
 
 ## 开发
 
@@ -180,6 +224,25 @@ create a Token Plan API key), the console password walk (headless fallback; the
 password is sealed to a JWE before it leaves the machine, and it likewise reuses or
 creates a key), and API key only (models, no credit pools).
 
+`SENSENOVA_BROWSER_CDP` switches browser sign-in to that dedicated Chromium
+(`http(s)://` or `ws(s)://`, no credentials in the URL) and never launches a
+local browser. Each account's login tab lives in its own `BrowserContext`; the
+default context is neither read nor written. The platform-host cookies of that
+context are sealed in `browserSession` (`metadata` holds only
+`browserContextId`). When the external Chromium restarts and the context is gone,
+the next renewal silently re-authorizes from that saved session: a new
+`browserContextId` is saved only after the recovered identity matches this
+account and the platform serves a request with the recovered token. Any failure
+disposes the new context and falls back to the refresh token.
+
+Rotation protection: a renewed credential is saved with up to three retries and
+an error log; a save that still fails is kept in memory and re-saved at the
+account's next use; an in-band renewal from a 401/403 usage read holds magpie's
+per-account renewal lock (`client.auth.lock`) so two hosts never spend the same
+one-time refresh token; and an `invalid_grant` waits briefly and re-reads the
+store, using a newer credential another process saved instead of reporting a
+sign-out.
+
 Keys created at sign-in are named `magpie`. A saved sign-in reuses that account's
 newest working `magpie` key, and only creates one when none answers. Two provider
 options: create a key on sign-in (default on), prune old magpie keys (default off,
@@ -217,6 +280,20 @@ longer list `sensenova-6.8-flash`, and do not state that 6.8 Flash routes to
 6.8 Flash when the live `/v1/models` still returns that ID. The override only
 covers ids models.dev lacks; models models.dev already lists keep their live
 limits.
+
+`context_guard` (default on) never touches the request body or blocks a request
+before sending: HTTP 200 and every non-400 response pass through untouched. Only
+an upstream generic 400 (`inference request is invalid`) whose estimated prompt
+reaches the model's declared window is re-labelled `400 context_length_exceeded`,
+keeping the vendor's message. The default is the deliberately low estimate;
+`context_guard_generous_estimate` opts into the generous one. The guard covers
+`sensenova-*` models only.
+
+`repair_reasoning_alias` (default on, independent of `context_guard`) fixes
+magpie#7668: on the chat-completions path of SenseNova 6.8 Flash, an assistant
+message carrying both `reasoning` and `reasoning_content` loses only `reasoning`
+before sending; a lone `reasoning`, user/tool messages, other models and other
+paths pass through untouched.
 
 The official docs list three compatible formats: Chat Completions, Anthropic
 Messages, and OpenAI Responses. Every chat model declares Chat and Messages;

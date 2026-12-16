@@ -54,7 +54,7 @@ const MODELS_DEV = {
       models: {
         "glm-5.2": { reasoning_options: [{ type: "effort", values: ["none", "high"] }] },
         "sensenova-6.8-flash-lite": {
-          reasoning_options: [{ type: "effort", values: ["none", "low", "medium", "high"] }],
+          reasoning_options: [{ type: "effort", values: ["none", "low", "medium", "high", "max"] }],
         },
       },
     },
@@ -105,7 +105,7 @@ test("the listing carries each model's limits, input kinds and effort tiers", as
   expect(models["glm-5.2"].limit).toEqual({ context: 1048576, output: 131072 })
   // with models.dev unreachable, the curated fallback still tells the tiers
   expect(Object.keys(models["glm-5.2"].variants)).toEqual(["none", "high"])
-  expect(Object.keys(models["sensenova-6.8-flash-lite"].variants)).toEqual(["none", "low", "medium", "high"])
+  expect(Object.keys(models["sensenova-6.8-flash-lite"].variants)).toEqual(["none", "low", "medium", "high", "max"])
   // what is claimed is checkable from the reply itself: whether it takes images
   expect(models["sensenova-6.8-flash-lite"].capabilities.input.image).toBe(true)
   expect(models["glm-5.2"].capabilities.input.image).toBe(false)
@@ -130,6 +130,7 @@ test("the listing takes thinking tiers from models.dev's SenseNova catalogue", a
     low: { reasoningEffort: "low" },
     medium: { reasoningEffort: "medium" },
     high: { reasoningEffort: "high" },
+    max: { reasoningEffort: "max" },
   })
 })
 
@@ -244,6 +245,32 @@ test("local overrides keep documented tiers when models.dev lists empty efforts"
   expect(models["glm-5.2"].variants).toBeUndefined()
 })
 
+test("6.8 Flash Lite keeps its documented max tier on both providers", async () => {
+  const lite = CATALOGUE.data.filter(({ id }) => id === "sensenova-6.8-flash-lite")
+  f = fakeSenseNova()
+  serve({ data: lite }, ["sensenova-6.8-flash-lite"])
+  // models.dev still omits max: the local documented tier survives upstream.
+  serveModelsDev({
+    providers: {
+      sensenova: {
+        models: {
+          "sensenova-6.8-flash-lite": {
+            reasoning_options: [{ type: "effort", values: ["none", "low", "medium", "high"] }],
+          },
+        },
+      },
+    },
+  })
+  const p = await plugin()
+  const models = await p.provider.models({ id: "sensenova-token-plan", models: {} }, { auth })
+  expect(models["sensenova-6.8-flash-lite"].variants.max).toEqual({ reasoningEffort: "max" })
+
+  f.route("GET /v1/models", () => json({ data: lite }))
+  const ai = await SenseNovaAIAuthPlugin({}, { baseURL: `${f.origin}/v1` })
+  const aiModels = await ai.provider.models({}, { auth: { type: "api", key: "sk-international" } })
+  expect(aiModels["sensenova-6.8-flash-lite"].variants.max).toEqual({ reasoningEffort: "max" })
+})
+
 test("the international listing reports only 6.9 Flash's native tiers", async () => {
   f = fakeSenseNova()
   f.route("GET /v1/models", () =>
@@ -317,6 +344,7 @@ test("the Token Plan can be declared on the Responses API", async () => {
     low: { reasoningEffort: "low" },
     medium: { reasoningEffort: "medium" },
     high: { reasoningEffort: "high" },
+    max: { reasoningEffort: "max" },
   })
   expect(provider.models["sensenova-6.8-flash-lite"].also).toEqual([
     "@ai-sdk/openai-compatible",

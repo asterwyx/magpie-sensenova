@@ -72,7 +72,7 @@ test("the international provider can speak the Responses API", async () => {
   expect(cfg.provider["sensenova-ai"].npm).toBe("@ai-sdk/openai-compatible")
   const models = await plugin.provider.models({}, { auth: { type: "api", key: "sk-responses" } })
   expect(models["sensenova-6.8-flash-lite"].api.npm).toBe("@ai-sdk/openai")
-  expect(Object.keys(models["sensenova-6.8-flash-lite"].variants)).toEqual(["none", "low", "medium", "high"])
+  expect(Object.keys(models["sensenova-6.8-flash-lite"].variants)).toEqual(["none", "low", "medium", "high", "max"])
   expect(models["sensenova-6.8-flash-lite"].variants.high).toEqual({ reasoningEffort: "high" })
   expect(models["sensenova-6.8-flash-lite"].also).toEqual(["@ai-sdk/openai-compatible", "@ai-sdk/anthropic"])
 })
@@ -96,7 +96,7 @@ test("the international listing takes thinking tiers from models.dev", async () 
       sensenova: {
         models: {
           "sensenova-6.8-flash-lite": {
-            reasoning_options: [{ type: "effort", values: ["none", "low", "medium", "high"] }],
+            reasoning_options: [{ type: "effort", values: ["none", "low", "medium", "high", "max"] }],
           },
         },
       },
@@ -109,6 +109,7 @@ test("the international listing takes thinking tiers from models.dev", async () 
     low: { reasoningEffort: "low" },
     medium: { reasoningEffort: "medium" },
     high: { reasoningEffort: "high" },
+    max: { reasoningEffort: "max" },
   })
 })
 
@@ -136,6 +137,15 @@ test("an international API key can sign in, list models and call chat completion
   const models = await plugin.provider.models({}, { auth })
   expect(Object.keys(models)).toEqual(["sensenova-6.8-flash"])
   expect(models["sensenova-6.8-flash"].limit).toEqual({ context: 1048576, output: 131072 })
+  expect(Object.keys(models["sensenova-6.8-flash"].variants)).toEqual([
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+  ])
+  expect(models["sensenova-6.8-flash"].variants.none).toBeUndefined()
   expect(models["sensenova-6.8-flash"].capabilities.input.image).toBe(true)
   expect(models["sensenova-6.8-flash"].api.npm).toBe("@ai-sdk/openai-compatible")
   expect(models["sensenova-6.8-flash"].also).toEqual(["@ai-sdk/anthropic"])

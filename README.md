@@ -47,7 +47,7 @@ SenseNova（商汤日日新）**Token Plan** 的积分额度与模型，接进 O
 | 方式 | 做什么 | 需要 |
 |---|---|---|
 | **浏览器登录（会创建 API Key），首选** | 起一个一次性 Chromium 窗口，在窗口里登录控制台（密码、短信码或扫码均可）。插件在 OAuth 回调落地时截住 `code`，随后复用或创建本账号的 Token Plan API Key | 有 Edge、Chrome、Chromium 或 Brave 的桌面环境（标准安装位置；装了两个及以上时先问用哪个） |
-| **账号密码** | 控制台自己的 OIDC 授权码流，密码在本机封成 JWE 后才离开，明文不上网、不落盘。可粘贴一个已有的 API Key；不填时复用或创建名为 `magpie` 的 Key | 无（无头可用） |
+| **账号密码** | 控制台自己的 OIDC 授权码流，密码在本机封成 JWE 后才离开；登录后密码用 `seal` 保存（Windows DPAPI，Linux/其他平台明文），仅用于 refresh token 失效时自动重登。可粘贴一个已有的 API Key；不填时复用或创建名为 `magpie` 的 Key | 无（无头可用） |
 | **仅 API Key** | 只用粘贴的 key 服务模型；额度不可见 | 一个 API Key |
 
 登录时创建的 Key（浏览器或账号密码）名为 `magpie`：同一账号再次登录会复用最新的
@@ -60,6 +60,11 @@ SenseNova（商汤日日新）**Token Plan** 的积分额度与模型，接进 O
 
 账号密码登录必须拿到控制台的 `refresh_token`；服务端不返回时登录会直接失败，
 不会留下一个 access token 过期后读不到额度的账号。
+
+密码登录会把 `username` 和密封后的 `password` 一并保存在该账号的 auth 记录里：
+Windows 用 DPAPI，其他平台没有 DPAPI，按现有凭据的做法存明文（Linux 上等同于
+明文落盘）。密码不会写入日志或错误信息，只用于 refresh token 失效时的自动重登。
+未保存密码的旧账号在 `invalid_grant` 时仍按原行为提示重新登录。
 
 设置 `SENSENOVA_BROWSER_CDP` 后，浏览器登录改为连接这个专用 Chromium
 （`http(s)://` 或 `ws(s)://`，不能带用户名密码），不再启动本机浏览器。
@@ -86,6 +91,13 @@ SenseNova 的 refresh token 是一次性的（Hydra 会轮换），刷新后的�
   magpie）按原行为续期。
 - **重放检测**：续期返回 `invalid_grant` 时，先等待并重读存储；若其它进程已保存
   更新的凭证就直接使用它，而不是误报掉线。
+- **密码自动重登**：仅当 `tokenHost === "password"`、refresh grant 返回
+  `invalid_grant` 且账号保存了密码时，自动用账号密码重新登录一次，换取新的
+  access/refresh；已有 API Key 保留，没有时按 `ensureKey` 复用或创建 `magpie`
+  Key。宿主 `auth.refresh` 与 usage 401/403 的 `recover` 共用同一逻辑，在续期锁内
+  单飞并重读存储，已有更新凭证时不重复登录；网络错误、5xx、非 `invalid_grant`
+  不触发。重登失败（账号锁定/限流、密码错误、缺少 `refresh_token`、验证码/2FA/
+  风控等）立即停止并返回明确错误，账号进入 expired/lapsed，不循环重试。
 
 ## 额度
 
@@ -196,7 +208,9 @@ assistant 消息里删掉 `reasoning`，保留 `reasoning_content`（与 magpie 
 Windows 上用 DPAPI 密封后再保存（`dpapi:…`），只有你自己的 Windows 用户能读。
 Windows 上 DPAPI 不可用时（漫游配置、损坏的 profile、没有用户凭据的会话）回退
 明文并记录原因，账号不会因此刷新失败。其他平台没有 DPAPI，按 0.1.x 的做法存明文
-（magpie 把它放在你自己的数据目录里）。外部登录的会话 cookie 同样密封在
+（magpie 把它放在你自己的数据目录里）。账号密码登录保存的密码也走同一规则：
+Windows 为 `dpapi:…`，其他平台为明文，能读取 `plugin-auth.json` 或其备份/NFS
+卷的人即可读到密码。外部登录的会话 cookie 同样密封在
 `browserSession` 里；`metadata` 只有 `browserContextId`，不含凭据。
 
 ## 开发
@@ -240,7 +254,10 @@ Unofficial. Three sign-in methods produce the same `sensenova-token-plan` accoun
 browser sign-in (one-off Chromium, CDP capture of the OAuth redirect, then reuse or
 create a Token Plan API key), the console password walk (headless fallback; the
 password is sealed to a JWE before it leaves the machine, and it likewise reuses or
-creates a key), and API key only (models, no credit pools).
+creates a key), and API key only (models, no credit pools). The password walk also
+seals the password into the sign-in record (`seal`: DPAPI on Windows, plaintext on
+other platforms) for automatic re-sign-in when the refresh token is rejected; it is
+never logged.
 
 `SENSENOVA_BROWSER_CDP` switches browser sign-in to that dedicated Chromium
 (`http(s)://` or `ws(s)://`, no credentials in the URL) and never launches a
@@ -260,6 +277,18 @@ per-account renewal lock (`client.auth.lock`) so two hosts never spend the same
 one-time refresh token; and an `invalid_grant` waits briefly and re-reads the
 store, using a newer credential another process saved instead of reporting a
 sign-out.
+
+Password re-sign-in: only when `tokenHost === "password"`, the refresh grant
+answers `invalid_grant`, and the account has a saved password, the plugin signs in
+once with that account and password to obtain a fresh access/refresh pair. An
+existing API key is kept; otherwise `ensureKey` reuses or creates the `magpie` key.
+Both the host's `auth.refresh` and the usage 401/403 `recover` path share this
+logic, single-flighted under the renewal lock and re-reading the store, so an
+already renewed credential is used instead of signing in again. Network errors,
+5xx, and non-`invalid_grant` responses never trigger it. Any failure (locked or
+rate-limited account, wrong password, missing `refresh_token`, captcha/2FA/risk
+control) stops immediately with a clear error and marks the account expired/lapsed,
+with no retry loop.
 
 Keys created at sign-in are named `magpie`. A saved sign-in reuses that account's
 newest working `magpie` key, and only creates one when none answers. Two provider
@@ -285,7 +314,10 @@ than the live rows: `deepseek-flash` keeps image and video input (video on Chat)
 live row only supplies context and output limits. On Windows credentials are DPAPI-sealed; when
 DPAPI refuses (roaming profile, damaged profile, a session without the user's
 credentials) the value is stored in plaintext with a logged reason, and the other
-platforms store plaintext too (the 0.1.x behaviour).
+platforms store plaintext too (the 0.1.x behaviour). The password saved by the
+password sign-in follows the same rule: DPAPI on Windows and plaintext on other
+platforms, readable by anyone who can read `plugin-auth.json` or its backups/NFS
+volume.
 
 Models models.dev does not publish yet get local specs from `MODEL_OVERRIDES`,
 sourced from the per-model SenseNova doc sections:

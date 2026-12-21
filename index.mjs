@@ -81,6 +81,22 @@ const PROTOCOL_ORDER = ["chat", "responses", "anthropic"];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** Keep a credential out of vendor text before it reaches a log or the UI. */
+function scrubSecrets(value, ...secrets) {
+  let text = String(value ?? "");
+  for (const secret of secrets) {
+    const s = String(secret ?? "");
+    if (!s) continue;
+    if (s.length >= 4) {
+      text = text.split(s).join("***");
+    } else {
+      const escaped = s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      text = text.replace(new RegExp(`(^|[^A-Za-z0-9_])${escaped}(?=$|[^A-Za-z0-9_])`, "g"), "$1***");
+    }
+  }
+  return text;
+}
+
 /**
  * The waits, one after another, for a save another process of magpie's may be
  * making when Hydra turned a refresh token away (`invalid_grant`): the two spent
@@ -500,6 +516,9 @@ function passwordSignInError(error) {
   if (error?.kind === "retryable") {
     return `the account is locked or rate-limited; wait a moment and try again (${detail})`;
   }
+  if (error?.kind === "challenge") {
+    return `the console requires captcha or two-factor verification; sign in with the browser instead (${detail})`;
+  }
   if (error?.kind === "credential") {
     return `the account or password was refused; check them and try again (${detail})`;
   }
@@ -604,6 +623,79 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
     if (!next) return stored;
     if (await save(next)) unsaved.delete(stored.refresh);
     return next;
+  };
+
+  /**
+   * Sign in again with the saved console password after the refresh token was
+   * spent or revoked. Returns the complete auth record, or undefined when this
+   * sign-in has no saved password (older accounts keep the sign-in-again flow).
+   * Any failure is final: the caller marks the account expired, not retrying.
+   */
+  const reauthWithPassword = async (stored) => {
+    if (stored?.tokenHost !== "password" || !stored.password) return undefined;
+    const username = String(stored.username || stored.accountId || "").trim();
+    if (!username) return undefined;
+    let password = "";
+    try {
+      password = await unseal(stored.password);
+    } catch (e) {
+      throw Object.assign(
+        new Error(`the saved password could not be read: ${cleanDetail(e?.message ?? e)}`),
+        { kind: "credential" },
+      );
+    }
+    if (!password) return undefined;
+    let tokens;
+    try {
+      tokens = await passwordLogin(username, password);
+    } catch (e) {
+      throw Object.assign(new Error(scrubSecrets(passwordSignInError(e), password)), { kind: e?.kind });
+    }
+    if (!tokens?.access || !tokens?.refresh) throw new Error("password sign-in returned no token pair");
+    // Keep the account's existing API key (sealed or plaintext) when it has
+    // one; otherwise reuse or create its magpie key as a normal sign-in does.
+    let apiKey = "";
+    if (!stored.apiKey && createKeyOn()) {
+      apiKey = await ensureKey(tokens.access, { baseURL, prune: pruneOn(), log }).catch((e) => {
+        log(
+          "warn",
+          `sensenova: could not prepare an API key during automatic sign-in (${cleanDetail(e?.message ?? e)}); signing in without models`,
+        );
+        return "";
+      });
+    }
+    return {
+      ...stored,
+      type: "oauth",
+      accountId: stored.accountId || username,
+      uid: stored.uid || stored.username || username,
+      username: stored.username || username,
+      access: await seal(tokens.access, { log }),
+      refresh: await seal(tokens.refresh, { log }),
+      expires: tokens.expires,
+      password: stored.password,
+      ...(apiKey ? { apiKey: await seal(apiKey, { log }) } : {}),
+      tokenHost: "password",
+    };
+  };
+
+  const reauthing = new Map();
+  /**
+   * One password sign-in at a time per account within this plugin instance.
+   * Magpie calls auth.refresh under its renewal lock with a fresh stored
+   * record; the usage recover path holds the same lock and re-reads via
+   * storedNewer before reaching here.
+   */
+  const reauth = (stored) => {
+    const key = String(stored?.accountId || stored?.username || stored?.uid || stored?.refresh || "");
+    if (!key) return reauthWithPassword(stored);
+    const running = reauthing.get(key);
+    if (running) return running;
+    const pending = reauthWithPassword(stored).finally(() => {
+      if (reauthing.get(key) === pending) reauthing.delete(key);
+    });
+    reauthing.set(key, pending);
+    return pending;
   };
 
   const bootModels = () =>
@@ -755,7 +847,33 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
         const stale = [spent, await unseal(stored?.refresh ?? "").catch(() => "")].filter(Boolean);
         const newer = await storedNewer(getAuth, stale);
         if (newer) return readWith(newer);
-        return { error: `${cleanDetail(e2?.message ?? e2)}; sign in again`, signIn: "expired" };
+        let next;
+        try {
+          next = await reauth(now);
+        } catch (reauthError) {
+          unsaved.delete(stored?.refresh || now.refresh);
+          if (now.refresh) unsaved.delete(now.refresh);
+          return {
+            error: scrubSecrets(
+              `automatic sign-in failed: ${cleanDetail(reauthError?.message ?? reauthError)}; sign in again`,
+              spent,
+            ),
+            signIn: "expired",
+          };
+        }
+        if (next) {
+          if (!(await save(next))) {
+            unsaved.set(stored?.refresh || now.refresh, next);
+            while (unsaved.size > 32) unsaved.delete(unsaved.keys().next().value);
+            return {
+              error: "signed in again, but the new tokens could not be saved; tried again at the next use",
+              signIn: "kept",
+            };
+          }
+          unsaved.delete(stored?.refresh || now.refresh);
+          return readWith(next);
+        }
+        return { error: scrubSecrets(`${cleanDetail(e2?.message ?? e2)}; sign in again`, spent), signIn: "expired" };
       }
       return { error: cleanDetail(e2?.message ?? e2), signIn: "kept" };
     }
@@ -1140,7 +1258,8 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
             const apiKeyInput = normalizeApiKey(inputs?.apiKey);
             return {
               url: "",
-              instructions: "Signs in to the SenseNova console; the password is sealed and never stored.",
+              instructions:
+                "Signs in to the SenseNova console; the password is sealed and stored with the sign-in for automatic renewal, and never logged.",
               method: "auto",
               async callback() {
                 try {
@@ -1172,12 +1291,13 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
                     username,
                     access: await seal(t.access, { log }),
                     refresh: await seal(t.refresh, { log }),
+                    password: await seal(password, { log }),
                     expires: t.expires,
                     ...(apiKey ? { apiKey: await seal(apiKey, { log }) } : {}),
                     tokenHost: "password",
                   };
                 } catch (e) {
-                  return { type: "failed", error: passwordSignInError(e) };
+                  return { type: "failed", error: scrubSecrets(passwordSignInError(e), password) };
                 }
               },
             };
@@ -1262,7 +1382,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
         const kept = unsaved.get(stored.refresh);
         if (kept?.access && kept.expires - Date.now() > EARLY_MS) {
           unsaved.delete(stored.refresh);
-          return { access: kept.access, refresh: kept.refresh, expires: kept.expires };
+          return { ...kept };
         }
         let recovered;
         if (remote.cdp && stored.tokenHost === "browser" && stored.metadata?.browserContextId && stored.browserSession) {
@@ -1294,7 +1414,34 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
             expires: Date.now() + lifetimeOf(t.expires_in),
           };
         } catch (e) {
-          const error = new Error(`refresh failed: ${cleanDetail(e?.message ?? e)}`);
+          if (e?.invalidGrant) {
+            let next;
+            try {
+              next = await reauth(auth);
+            } catch (reauthError) {
+              unsaved.delete(stored.refresh);
+              if (auth.refresh) unsaved.delete(auth.refresh);
+              const error = new Error(
+                scrubSecrets(
+                  `refresh failed: ${cleanDetail(e?.message ?? e)}; automatic sign-in failed: ${cleanDetail(reauthError?.message ?? reauthError)}`,
+                  refreshToken,
+                ),
+              );
+              error.dead = true;
+              error.signIn = "expired";
+              throw error;
+            }
+            if (next) {
+              unsaved.delete(stored.refresh);
+              if (auth.refresh && auth.refresh !== stored.refresh) unsaved.delete(auth.refresh);
+              // Keep the renewed record for a concurrent caller still holding
+              // the spent token, so it does not sign in a second time.
+              unsaved.set(stored.refresh, next);
+              while (unsaved.size > 32) unsaved.delete(unsaved.keys().next().value);
+              return { ...next };
+            }
+          }
+          const error = new Error(scrubSecrets(`refresh failed: ${cleanDetail(e?.message ?? e)}`, refreshToken));
           error.dead = Boolean(e?.invalidGrant);
           if (e?.invalidGrant) error.signIn = "expired";
           throw error;

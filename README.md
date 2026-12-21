@@ -47,7 +47,7 @@ SenseNova（商汤日日新）**Token Plan** 的积分额度与模型，接进 O
 | 方式 | 做什么 | 需要 |
 |---|---|---|
 | **浏览器登录（会创建 API Key），首选** | 起一个一次性 Chromium 窗口，在窗口里登录控制台（密码、短信码或扫码均可）。插件在 OAuth 回调落地时截住 `code`，随后复用或创建本账号的 Token Plan API Key | 有 Edge、Chrome、Chromium 或 Brave 的桌面环境（标准安装位置；装了两个及以上时先问用哪个） |
-| **账号密码** | 控制台自己的 OIDC 授权码流，密码在本机封成 JWE 后才离开；登录后密码用 `seal` 保存（Windows DPAPI，Linux/其他平台明文），仅用于 refresh token 失效时自动重登。可粘贴一个已有的 API Key；不填时复用或创建名为 `magpie` 的 Key | 无（无头可用） |
+| **账号密码** | 控制台自己的 OIDC 授权码流，密码在本机封成 JWE 后才离开；登录后密码用 `seal` 加密保存（Windows 优先 DPAPI，其他平台为 AES-256-GCM），仅用于 refresh token 失效时自动重登。可粘贴一个已有的 API Key；不填时复用或创建名为 `magpie` 的 Key | 无（无头可用） |
 | **仅 API Key** | 只用粘贴的 key 服务模型；额度不可见 | 一个 API Key |
 
 登录时创建的 Key（浏览器或账号密码）名为 `magpie`：同一账号再次登录会复用最新的
@@ -61,10 +61,13 @@ SenseNova（商汤日日新）**Token Plan** 的积分额度与模型，接进 O
 账号密码登录必须拿到控制台的 `refresh_token`；服务端不返回时登录会直接失败，
 不会留下一个 access token 过期后读不到额度的账号。
 
-密码登录会把 `username` 和密封后的 `password` 一并保存在该账号的 auth 记录里：
-Windows 用 DPAPI，其他平台没有 DPAPI，按现有凭据的做法存明文（Linux 上等同于
-明文落盘）。密码不会写入日志或错误信息，只用于 refresh token 失效时的自动重登。
-未保存密码的旧账号在 `invalid_grant` 时仍按原行为提示重新登录。
+密码登录会把 `username` 和加密后的 `password` 一并保存在该账号的 auth 记录里：
+Windows 优先用 DPAPI（`dpapi:…`），其他平台或 DPAPI 不可用时用 AES-256-GCM
+（`aesgcm:v1:…`），不会以明文写入 `plugin-auth.json`。密码不会写入日志或错误信息，
+只用于 refresh token 失效时的自动重登。没有可解的加密密码时，`invalid_grant` 会
+清除已保存密码和失效的 token 对，并提示重新登录。0.3.20 及更早版本留下的明文密码
+会在首次读取认证记录时迁移为密文并写回；若加密或写回失败，插件告警并移除该密码，
+不会继续以明文使用或保存。
 
 设置 `SENSENOVA_BROWSER_CDP` 后，浏览器登录改为连接这个专用 Chromium
 （`http(s)://` 或 `ws(s)://`，不能带用户名密码），不再启动本机浏览器。
@@ -92,12 +95,13 @@ SenseNova 的 refresh token 是一次性的（Hydra 会轮换），刷新后的�
 - **重放检测**：续期返回 `invalid_grant` 时，先等待并重读存储；若其它进程已保存
   更新的凭证就直接使用它，而不是误报掉线。
 - **密码自动重登**：仅当 `tokenHost === "password"`、refresh grant 返回
-  `invalid_grant` 且账号保存了密码时，自动用账号密码重新登录一次，换取新的
+  `invalid_grant` 且账号保存了可解的加密密码时，自动用账号密码重新登录一次，换取新的
   access/refresh；已有 API Key 保留，没有时按 `ensureKey` 复用或创建 `magpie`
   Key。宿主 `auth.refresh` 与 usage 401/403 的 `recover` 共用同一逻辑，在续期锁内
   单飞并重读存储，已有更新凭证时不重复登录；网络错误、5xx、非 `invalid_grant`
   不触发。重登失败（账号锁定/限流、密码错误、缺少 `refresh_token`、验证码/2FA/
-  风控等）立即停止并返回明确错误，账号进入 expired/lapsed，不循环重试。
+  风控等）或没有可用加密密码时，立即停止、清除已保存密码和失效的 access/refresh，
+  返回“重新登录”提示，账号进入 expired/lapsed，不循环重试。
 
 ## 额度
 
@@ -205,12 +209,38 @@ assistant 消息里删掉 `reasoning`，保留 `reasoning_content`（与 magpie 
 
 ## 凭证
 
-Windows 上用 DPAPI 密封后再保存（`dpapi:…`），只有你自己的 Windows 用户能读。
-Windows 上 DPAPI 不可用时（漫游配置、损坏的 profile、没有用户凭据的会话）回退
-明文并记录原因，账号不会因此刷新失败。其他平台没有 DPAPI，按 0.1.x 的做法存明文
-（magpie 把它放在你自己的数据目录里）。账号密码登录保存的密码也走同一规则：
-Windows 为 `dpapi:…`，其他平台为明文，能读取 `plugin-auth.json` 或其备份/NFS
-卷的人即可读到密码。外部登录的会话 cookie 同样密封在
+Windows 上优先用 DPAPI 密封后再保存（`dpapi:…`），只有当前 Windows 用户能读。
+DPAPI 不可用时（漫游配置、损坏的 profile、没有用户凭据的会话）改用本机
+AES-256-GCM，不再回退明文。其他平台一律使用 AES-256-GCM（`aesgcm:v1:…`）。
+
+AES-256-GCM 的 256 位密钥随机生成，与 `plugin-auth.json` 分开保存：
+
+- 默认路径：Linux 为 `$XDG_STATE_HOME/magpie-sensenova/secret.key`（未设置
+  `XDG_STATE_HOME` 时是 `~/.local/state/magpie-sensenova/secret.key`）；macOS 为
+  `~/Library/Application Support/magpie-sensenova/secret.key`；Windows 回退路径为
+  `%LOCALAPPDATA%\magpie-sensenova\secret.key`。目录权限 `0700`，密钥文件 `0600`。
+- 可用 `SENSENOVA_SECRET_KEY` 注入 base64 编码的 32 字节密钥，或用
+  `SENSENOVA_SECRET_KEY_FILE` 指向仅属主可读的密钥文件（`0600` 或更严格；权限过宽
+  会拒绝加载）。环境变量优先于文件。密钥不会写入 `plugin-auth.json`、日志或错误信息。
+
+密钥在第一次需要 AES-GCM 加密时生成，之后一直复用；本版本不自动轮换。删除、替换或
+丢失密钥会让已有 `aesgcm:v1:` 密文（包括保存的密码）无法解开，需要重新登录后写入；
+请把密钥和 `plugin-auth.json` 放在同等严格的权限与备份策略下，不要只恢复其中一个。
+如果多个 magpie 实例共享同一份 `plugin-auth.json`（例如 RWX NFS），必须通过
+`SENSENOVA_SECRET_KEY` 或 `SENSENOVA_SECRET_KEY_FILE` 给它们注入**同一个**密钥；
+否则每个实例会在自己的状态目录生成不同密钥，无法解开彼此写入的密文。
+
+安全边界：自加密只保护**未同时拿到密钥的静态副本**，例如单独泄漏的
+`plugin-auth.json`、备份或被误配的 NFS 卷。同一操作系统用户（以及 root、同权限容器
+进程）可以同时读取密文和密钥，也能从进程内存取得解密后的密码；本方案不防御这类攻击。
+通过环境变量注入同样受这一权限边界约束（同用户通常能读进程环境）。部署侧可以用受限
+Secret 文件或环境变量注入密钥并收紧权限，但本单不默认依赖外部 Secret。
+
+0.3.20 及更早版本的明文密码会在认证记录首次加载或使用时迁移为密文并立即写回。
+迁移失败会告警并移除记录中的密码，之后的 `invalid_grant` 只提示重新登录，插件不会
+再写回明文。宿主在升级前已经生成的明文备份不在插件可控范围内，升级后应清理并按需
+轮换密码。旧 token/API Key 若没有 `dpapi:` 或 `aesgcm:v1:` 前缀仍按历史明文读取，
+直到其正常续期或重写时才改为加密。外部登录的会话 cookie 同样密封在
 `browserSession` 里；`metadata` 只有 `browserContextId`，不含凭据。
 
 ## 开发
@@ -255,9 +285,9 @@ browser sign-in (one-off Chromium, CDP capture of the OAuth redirect, then reuse
 create a Token Plan API key), the console password walk (headless fallback; the
 password is sealed to a JWE before it leaves the machine, and it likewise reuses or
 creates a key), and API key only (models, no credit pools). The password walk also
-seals the password into the sign-in record (`seal`: DPAPI on Windows, plaintext on
-other platforms) for automatic re-sign-in when the refresh token is rejected; it is
-never logged.
+seals the password into the sign-in record with DPAPI on Windows and AES-256-GCM
+elsewhere for automatic re-sign-in when the refresh token is rejected; it is never
+written in plaintext and never logged.
 
 `SENSENOVA_BROWSER_CDP` switches browser sign-in to that dedicated Chromium
 (`http(s)://` or `ws(s)://`, no credentials in the URL) and never launches a
@@ -279,16 +309,17 @@ store, using a newer credential another process saved instead of reporting a
 sign-out.
 
 Password re-sign-in: only when `tokenHost === "password"`, the refresh grant
-answers `invalid_grant`, and the account has a saved password, the plugin signs in
-once with that account and password to obtain a fresh access/refresh pair. An
-existing API key is kept; otherwise `ensureKey` reuses or creates the `magpie` key.
-Both the host's `auth.refresh` and the usage 401/403 `recover` path share this
-logic, single-flighted under the renewal lock and re-reading the store, so an
-already renewed credential is used instead of signing in again. Network errors,
-5xx, and non-`invalid_grant` responses never trigger it. Any failure (locked or
-rate-limited account, wrong password, missing `refresh_token`, captcha/2FA/risk
-control) stops immediately with a clear error and marks the account expired/lapsed,
-with no retry loop.
+answers `invalid_grant`, and the account has a decryptable encrypted password, the
+plugin signs in once with that account and password to obtain a fresh access/refresh
+pair. An existing API key is kept; otherwise `ensureKey` reuses or creates the
+`magpie` key. Both the host's `auth.refresh` and the usage 401/403 `recover` path
+share this logic, single-flighted under the renewal lock and re-reading the store,
+so an already renewed credential is used instead of signing in again. Network
+errors, 5xx, and non-`invalid_grant` responses never trigger it. Any failure
+(locked or rate-limited account, wrong password, missing `refresh_token`,
+captcha/2FA/risk control), or no usable encrypted password, stops immediately,
+removes the saved password and the rejected access/refresh pair, returns a
+sign-in-again error, and marks the account expired/lapsed with no retry loop.
 
 Keys created at sign-in are named `magpie`. A saved sign-in reuses that account's
 newest working `magpie` key, and only creates one when none answers. Two provider
@@ -311,13 +342,34 @@ general pool does not gate Flash-Lite. The model listing is the catalogue
 intersected with the plan's coverage. Capabilities follow the official docs rather
 than the live rows: `deepseek-flash` keeps image and video input (video on Chat) and
 `kimi-k3` keeps image input even though `/v1/models` lists both as text-only; the
-live row only supplies context and output limits. On Windows credentials are DPAPI-sealed; when
-DPAPI refuses (roaming profile, damaged profile, a session without the user's
-credentials) the value is stored in plaintext with a logged reason, and the other
-platforms store plaintext too (the 0.1.x behaviour). The password saved by the
-password sign-in follows the same rule: DPAPI on Windows and plaintext on other
-platforms, readable by anyone who can read `plugin-auth.json` or its backups/NFS
-volume.
+live row only supplies context and output limits. Windows credentials are
+DPAPI-sealed when available; other platforms, and Windows sessions where DPAPI
+refuses, use AES-256-GCM. Nothing falls back to plaintext. The random 256-bit AES
+key is kept out of `plugin-auth.json` in a `0600` file
+(`$XDG_STATE_HOME/magpie-sensenova/secret.key` on Linux,
+`~/Library/Application Support/magpie-sensenova/secret.key` on macOS, or
+`%LOCALAPPDATA%\magpie-sensenova\secret.key` as the Windows fallback), or is
+injected with `SENSENOVA_SECRET_KEY` / `SENSENOVA_SECRET_KEY_FILE`.
+The key lives for the life of the installation and is not rotated automatically;
+losing or replacing it makes existing `aesgcm:v1:` ciphertext, including the saved
+password, undecryptable and requires signing in again.
+If several magpie instances share one `plugin-auth.json` (for example over RWX
+NFS), inject the **same** key into all of them with `SENSENOVA_SECRET_KEY` or
+`SENSENOVA_SECRET_KEY_FILE`; otherwise each instance creates a different key in
+its own state directory and cannot decrypt what another one wrote.
+
+This protects static copies that do not carry the key, such as a leaked auth file,
+its backup, or a mis-scoped NFS volume. A process running as the same OS user (or
+root, or a container with equivalent access) can read both the key and the
+ciphertext, and can recover the password from process memory; that is outside this
+scheme's threat model. Environment injection has the same boundary (the same user
+can often read the process environment). Plaintext passwords left by 0.3.20 or
+earlier are migrated on first load/use; if encryption or its write-back fails, the
+password is removed with a warning and `invalid_grant` only asks for a new sign-in.
+Backups the host made before the upgrade are outside the plugin's control and
+should be removed after upgrading. Legacy token/API-key values without a
+`dpapi:` or `aesgcm:v1:` prefix remain readable until their normal renewal or
+rewrite saves them encrypted.
 
 Models models.dev does not publish yet get local specs from `MODEL_OVERRIDES`,
 sourced from the per-model SenseNova doc sections:

@@ -385,11 +385,11 @@ test("an account saved by 0.1.3 (plaintext, no tokenHost) still refreshes and se
   expect(loader.baseURL).toBe(f.origin)
 })
 
-test("a Windows session whose DPAPI refuses still refreshes, storing plaintext as 0.1.3 did", async () => {
+test("a Windows session whose DPAPI refuses still refreshes, encrypting with AES-GCM", async () => {
   // CryptProtectData can fail for a roaming profile or a session without the
-  // user's credentials. Throwing there makes every refresh fail forever with
-  // no sign-in prompt, so the value falls back to plaintext (0.1.3's storage)
-  // and the reason is logged.
+  // user's credentials. A failed refresh there makes the account expire, so
+  // the value falls back to local AES-256-GCM ciphertext and the reason is
+  // logged. Nothing is written in plaintext.
   f = fakeSenseNova()
   f.route("POST " + TOKEN_PATH, () => json({ access_token: "jwt-2", refresh_token: "new-r", expires_in: 10800 }))
   const logs = []
@@ -406,8 +406,10 @@ test("a Windows session whose DPAPI refuses still refreshes, storing plaintext a
       client: { auth: { set: async () => {} }, app: { log: async ({ body }) => logs.push(body) } },
     })
     const renewed = await p.auth.refresh({ type: "oauth", access: "old", refresh: "old-r", expires: Date.now() + 1000 })
-    expect(renewed.access).toBe("jwt-2")
-    expect(renewed.refresh).toBe("new-r")
+    expect(renewed.access).toStartWith("aesgcm:v1:")
+    expect(renewed.refresh).toStartWith("aesgcm:v1:")
+    expect(await unseal(renewed.access)).toBe("jwt-2")
+    expect(await unseal(renewed.refresh)).toBe("new-r")
     expect(logs.some((l) => String(l?.message ?? "").includes("DPAPI"))).toBe(true)
   } finally {
     _setCryptoForTests(null)

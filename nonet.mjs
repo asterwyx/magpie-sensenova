@@ -5,6 +5,11 @@
 import http2 from "node:http2"
 import { isIPv4, isIPv6 } from "node:net"
 
+// Keep the credential cipher's key in memory for tests: no test writes a key
+// into the developer's state directory, and every test process can decrypt
+// what another one sealed.
+process.env.SENSENOVA_SECRET_KEY ||= Buffer.alloc(32, 0x5a).toString("base64")
+
 // loopback(host): localhost, 127.0.0.0/8, ::1, or 127.0.0.0/8 mapped into
 // IPv6 (::ffff:127.x.x.x), bracketed or not, in any case.
 function ipv6Words(text) {

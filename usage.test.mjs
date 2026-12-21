@@ -3,6 +3,7 @@
 import "./nonet.mjs"
 import { afterEach, expect, test } from "bun:test"
 import { SenseNovaAuthPlugin } from "./index.mjs"
+import { unseal } from "./lib/dpapi.mjs"
 import { fakeSenseNova, json } from "./fake.mjs"
 
 let f
@@ -271,7 +272,9 @@ test("a renewal whose save fails is tried three times, logged, and saved at the 
   expect(u2.error).toBeUndefined()
   expect(u2.plan).toBe("P")
   expect(sets.length).toBe(1)
-  expect(sets[0]).toMatchObject({ type: "oauth", access: "tok2", refresh: "r2", accountId: "yiheng13" })
+  expect(sets[0]).toMatchObject({ type: "oauth", accountId: "yiheng13" })
+  expect(await unseal(sets[0].access)).toBe("tok2")
+  expect(await unseal(sets[0].refresh)).toBe("r2")
   const u3 = await p.auth.usage(getAuth)
   expect(u3.error).toBeUndefined()
   expect(sets.length).toBe(1)
@@ -309,7 +312,8 @@ test("auth.refresh given the spent token after a renewal whose save failed hands
   busy = false
   // magpie renews the stored sign-in, which still holds the spent token
   const got = await p.auth.refresh({ ...stored })
-  expect(got).toMatchObject({ access: "tok2", refresh: "r2" })
+  expect(await unseal(got.access)).toBe("tok2")
+  expect(await unseal(got.refresh)).toBe("r2")
   expect(spent).toBe(1)
   // magpie saves what it gave; the renewal isn't saved again after
   stored = { ...stored, ...got }

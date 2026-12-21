@@ -7,6 +7,7 @@
 import "./nonet.mjs"
 import { afterEach, beforeAll, expect, test } from "bun:test"
 import { fakeSenseNova, json } from "./fake.mjs"
+import { unseal } from "./lib/dpapi.mjs"
 
 // two hosts of one magpie: the plugin loaded twice, sharing nothing but the
 // vendor, the stored sign-in and the lock
@@ -103,7 +104,7 @@ test("two hosts renewing one sign-in after a usage read turned away spend its re
   expect(ub.error).toBeUndefined()
   expect(ua.plan).toBe("P")
   expect(ub.plan).toBe("P")
-  expect(m.stored.refresh).toBe("r2")
+  expect(await unseal(m.stored.refresh)).toBe("r2")
   expect(m.sets).toBe(1)
 })
 
@@ -117,7 +118,7 @@ test("a magpie without the lock answers with a stub that never runs fn: the rene
   expect(u.signIn).toBe("renewed")
   expect(v.spent).toEqual(["r1"])
   expect(sets.length).toBe(1)
-  expect(sets[0].refresh).toBe("r2")
+  expect(await unseal(sets[0].refresh)).toBe("r2")
 })
 
 test("a lock that fails before fn runs leaves the renewal as before", async () => {

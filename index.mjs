@@ -20,7 +20,7 @@ import {
 } from "./lib/ai.mjs";
 import { browserCandidates, cdpConfig, startCdpCapture, startLoginCapture } from "./lib/browser.mjs";
 import { guardFetch, reasoningAliasFetch } from "./lib/context-guard.mjs";
-import { seal, unseal } from "./lib/dpapi.mjs";
+import { isSealed, seal, unseal } from "./lib/dpapi.mjs";
 import { ensureKey } from "./lib/keys.mjs";
 import { createPkce } from "./lib/pkce.mjs";
 import { passwordLogin, walkInternals } from "./lib/password.mjs";
@@ -229,7 +229,7 @@ async function apiKeyOf(auth) {
   if (!auth) return "";
   const raw = auth.type === "api" ? (auth.key ?? "") : (auth.apiKey ?? "");
   if (!raw) return "";
-  if (String(raw).startsWith("dpapi:")) return unseal(raw);
+  if (isSealed(raw)) return unseal(raw);
   return normalizeApiKey(raw);
 }
 
@@ -582,7 +582,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
    * replaces, so one that never reaches the store signs the account out at the
    * next start (plugins#1909). One that still fails is said in magpie's log.
    */
-  const save = async (body) => {
+  const save = async (body, message = "saving the renewed SenseNova sign-in; tried again at its next use") => {
     if (typeof client?.auth?.set !== "function") return false;
     let why;
     for (let i = 0; i < 3; i++) {
@@ -600,13 +600,72 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
         body: {
           service: PROVIDER_ID,
           level: "error",
-          message: `saving the renewed SenseNova sign-in: ${cleanDetail(why?.message ?? why)}; tried again at its next use`,
+          message: `${message}: ${cleanDetail(why?.message ?? why)}`,
         },
       });
     } catch {
       /* logging is best effort */
     }
     return false;
+  };
+
+  /**
+   * A plaintext password from 0.3.20 or earlier is never used directly. It is
+   * encrypted and saved first; the auth record built by this process carries
+   * only the ciphertext. If either step fails, the password is removed from
+   * the record and the user is asked to sign in again rather than retaining a
+   * plaintext secret at rest.
+   */
+  const dropSavedPassword = async (auth, why) => {
+    if (!auth || !Object.hasOwn(auth, "password")) return auth;
+    const next = { ...auth };
+    delete next.password;
+    const saved = await save(next, "saving the sign-in without an unusable password");
+    log(
+      "warn",
+      `sensenova: removed the saved password from this auth record (${cleanDetail(why)}); sign in again` +
+        (saved ? "" : "; the host did not persist the auth update, so repair its storage before signing in"),
+    );
+    return next;
+  };
+
+  /**
+   * invalid_grant means the refresh token is gone. When no encrypted password
+   * can obtain a replacement, remove the whole unusable sign-in (password and
+   * token pair) so the next use prompts for a fresh sign-in instead of
+   * spending the rejected token again. A valid API key stays for models.
+   */
+  const clearUnusableSignIn = async (auth, why) => {
+    if (!auth) return auth;
+    const next = { ...auth };
+    delete next.password;
+    delete next.access;
+    delete next.refresh;
+    delete next.expires;
+    const saved = await save(next, "saving the expired sign-in without unusable credentials");
+    log(
+      "warn",
+      `sensenova: cleared the unusable saved sign-in (${cleanDetail(why)}); sign in again` +
+        (saved ? "" : "; the host did not persist the auth update, so repair its storage before signing in"),
+    );
+    return next;
+  };
+
+  const migrateSavedPassword = async (auth) => {
+    if (!auth || !auth.password || isSealed(auth.password)) return auth;
+    let password;
+    try {
+      password = await seal(auth.password, { log });
+    } catch (e) {
+      return dropSavedPassword(auth, `the legacy password could not be encrypted: ${cleanDetail(e?.message ?? e)}`);
+    }
+    if (!isSealed(password)) return dropSavedPassword(auth, "encryption returned an unusable value");
+    const next = { ...auth, password };
+    if (!(await save(next, "saving the encrypted saved password"))) {
+      return dropSavedPassword(auth, "the encrypted password could not be saved");
+    }
+    log("info", "sensenova: encrypted a legacy saved password");
+    return next;
   };
 
   /**
@@ -628,11 +687,12 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
   /**
    * Sign in again with the saved console password after the refresh token was
    * spent or revoked. Returns the complete auth record, or undefined when this
-   * sign-in has no saved password (older accounts keep the sign-in-again flow).
-   * Any failure is final: the caller marks the account expired, not retrying.
+   * sign-in has no encrypted saved password (older accounts keep the
+   * sign-in-again flow). Any failure is final: the caller marks the account
+   * expired and drops that password, not retrying.
    */
   const reauthWithPassword = async (stored) => {
-    if (stored?.tokenHost !== "password" || !stored.password) return undefined;
+    if (stored?.tokenHost !== "password" || !isSealed(stored.password)) return undefined;
     const username = String(stored.username || stored.accountId || "").trim();
     if (!username) return undefined;
     let password = "";
@@ -802,7 +862,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
   const recover = async (getAuth, auth, held) => {
     // A 401 may be a token the host already renewed; look before spending one.
     const stored = held?.type === "oauth" && held.access && held.refresh ? held : await getAuth();
-    const now = await withUnsaved(stored);
+    const now = await migrateSavedPassword(await withUnsaved(stored));
     const readWith = async (other) => {
       try {
         const value = toUsage(await fetchPoolUsage(await unseal(other.access)), {
@@ -851,6 +911,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
         try {
           next = await reauth(now);
         } catch (reauthError) {
+          await clearUnusableSignIn(now, "automatic sign-in failed");
           unsaved.delete(stored?.refresh || now.refresh);
           if (now.refresh) unsaved.delete(now.refresh);
           return {
@@ -873,6 +934,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
           unsaved.delete(stored?.refresh || now.refresh);
           return readWith(next);
         }
+        await clearUnusableSignIn(now, "no encrypted saved password is available");
         return { error: scrubSecrets(`${cleanDetail(e2?.message ?? e2)}; sign in again`, spent), signIn: "expired" };
       }
       return { error: cleanDetail(e2?.message ?? e2), signIn: "kept" };
@@ -951,10 +1013,11 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
         const declared =
           provider?.models && Object.keys(provider.models).length > 0 ? provider.models : declareModels();
         if (!auth) return declared;
+        const stored = await migrateSavedPassword(auth);
 
         let apiKey = "";
         try {
-          apiKey = await apiKeyOf(auth);
+          apiKey = await apiKeyOf(stored);
         } catch (e) {
           log("warn", `sensenova: ${e?.message ?? e}`);
           return fellBack(declared);
@@ -965,7 +1028,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
         // User-pinned models are honoured as they are: a plan read that fails
         // (or a read we cannot trust) must keep them, not replace them.
         const coveredOrThrow = async () => {
-          const covered = await planIds(auth);
+          const covered = await planIds(stored);
           if (covered === null) throw Object.assign(new Error("plan read failed"), { planFailed: true });
           return covered;
         };
@@ -974,7 +1037,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
           // models ends here, and /models is never called. A key-only account
           // has no console token to read the plan with, so what its key lists
           // is all there is to go on (plugins#1158).
-          const covered = auth.type === "api" ? null : await coveredOrThrow();
+          const covered = stored.type === "api" ? null : await coveredOrThrow();
           if (covered && !covered.size) {
             log("warn", "sensenova: the account's plan covers no models; listing none");
             return {};
@@ -1312,7 +1375,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
       ],
 
       async loader(getAuth) {
-        const auth = await getAuth();
+        const auth = await migrateSavedPassword(await getAuth());
         const apiKey = await apiKeyOf(auth);
         if (!apiKey) return {};
         // Four independent fetch wrappers:
@@ -1356,7 +1419,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
       },
 
       async usage(getAuth) {
-        const auth = await getAuth();
+        const auth = await migrateSavedPassword(await getAuth());
         if (!auth) return { error: "not signed in" };
         if (auth.type === "api") {
           return {
@@ -1374,29 +1437,30 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
 
       async refresh(stored) {
         if (stored?.type !== "oauth" || !stored.access || !stored.refresh) return undefined;
+        const migrated = await migrateSavedPassword(stored);
         // a renewal whose save failed, the store still holding the token it
         // spent: handed over here, and magpie saves it, or renewed from when
         // near its end, never the spent token again (plugins#1909). No longer
         // saved again at the next use, which could come between this and
         // magpie's save.
-        const kept = unsaved.get(stored.refresh);
+        const kept = unsaved.get(migrated.refresh);
         if (kept?.access && kept.expires - Date.now() > EARLY_MS) {
-          unsaved.delete(stored.refresh);
+          unsaved.delete(migrated.refresh);
           return { ...kept };
         }
         let recovered;
-        if (remote.cdp && stored.tokenHost === "browser" && stored.metadata?.browserContextId && stored.browserSession) {
-          const scope = JSON.stringify([stored.metadata.browserContextId, stored.uid, stored.accountId, stored.refresh]);
+        if (remote.cdp && migrated.tokenHost === "browser" && migrated.metadata?.browserContextId && migrated.browserSession) {
+          const scope = JSON.stringify([migrated.metadata.browserContextId, migrated.uid, migrated.accountId, migrated.refresh]);
           if (!recovering.has(scope)) {
-            recovering.set(scope, recoverBrowserSession(stored).catch(() => null).finally(() => recovering.delete(scope)));
+            recovering.set(scope, recoverBrowserSession(migrated).catch(() => null).finally(() => recovering.delete(scope)));
           }
           recovered = await recovering.get(scope);
         }
         if (recovered) {
-          unsaved.delete(stored.refresh);
+          unsaved.delete(migrated.refresh);
           return recovered;
         }
-        const auth = kept?.refresh ? { ...stored, ...kept } : stored;
+        const auth = kept?.refresh ? { ...migrated, ...kept } : migrated;
         let refreshToken = "";
         try {
           refreshToken = await unseal(auth.refresh);
@@ -1407,7 +1471,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
         try {
           const t = await refreshTokensFor(auth, refreshToken);
           if (!t?.access_token) throw new Error("refresh returned no access_token");
-          if (kept) unsaved.delete(stored.refresh);
+          if (kept) unsaved.delete(migrated.refresh);
           return {
             access: await seal(t.access_token, { log }),
             refresh: await seal(t.refresh_token || refreshToken, { log }),
@@ -1419,7 +1483,8 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
             try {
               next = await reauth(auth);
             } catch (reauthError) {
-              unsaved.delete(stored.refresh);
+              await clearUnusableSignIn(auth, "automatic sign-in failed");
+              unsaved.delete(migrated.refresh);
               if (auth.refresh) unsaved.delete(auth.refresh);
               const error = new Error(
                 scrubSecrets(
@@ -1432,14 +1497,15 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
               throw error;
             }
             if (next) {
-              unsaved.delete(stored.refresh);
-              if (auth.refresh && auth.refresh !== stored.refresh) unsaved.delete(auth.refresh);
+              unsaved.delete(migrated.refresh);
+              if (auth.refresh && auth.refresh !== migrated.refresh) unsaved.delete(auth.refresh);
               // Keep the renewed record for a concurrent caller still holding
               // the spent token, so it does not sign in a second time.
-              unsaved.set(stored.refresh, next);
+              unsaved.set(migrated.refresh, next);
               while (unsaved.size > 32) unsaved.delete(unsaved.keys().next().value);
               return { ...next };
             }
+            await clearUnusableSignIn(auth, "no encrypted saved password is available");
           }
           const error = new Error(scrubSecrets(`refresh failed: ${cleanDetail(e?.message ?? e)}`, refreshToken));
           error.dead = Boolean(e?.invalidGrant);
@@ -1463,6 +1529,7 @@ export const _internal = {
   browserAvailable,
   seal,
   unseal,
+  isSealed,
   ...walkInternals,
   EARLY_MS,
   modelOf,

@@ -1,13 +1,12 @@
-// The credential seal: DPAPI on Windows, plaintext elsewhere — and a Windows
-// session whose DPAPI refuses must still keep the account working (0.1.3
-// stored plaintext, so falling back is the upgrade-safe behaviour).
+// The credential seal: DPAPI on Windows, AES-256-GCM elsewhere, and never a
+// plaintext fallback when DPAPI refuses.
 import "./nonet.mjs"
 import { afterEach, expect, test } from "bun:test"
 import { _setCryptoForTests, seal, unseal } from "./lib/dpapi.mjs"
 
 afterEach(() => _setCryptoForTests(null))
 
-test("a Windows session whose DPAPI refuses stores the value as plaintext and says why", async () => {
+test("a Windows session whose DPAPI refuses falls back to AES-GCM, not plaintext", async () => {
   const platform = Object.getOwnPropertyDescriptor(process, "platform")
   Object.defineProperty(process, "platform", { value: "win32", configurable: true })
   _setCryptoForTests({
@@ -21,9 +20,8 @@ test("a Windows session whose DPAPI refuses stores the value as plaintext and sa
   const logs = []
   try {
     const stored = await seal("jwt-1", { log: (level, message) => logs.push([level, message]) })
-    // 0.1.3 kept plaintext; a broken profile must not turn every refresh into
-    // an error the host retries forever
-    expect(stored).toBe("jwt-1")
+    expect(stored).toStartWith("aesgcm:v1:")
+    expect(stored).not.toContain("jwt-1")
     expect(await unseal(stored)).toBe("jwt-1")
     expect(logs.length).toBe(1)
     expect(logs[0][0]).toBe("warn")
@@ -48,15 +46,15 @@ test("a plaintext value is returned as-is, so 0.1.3 records keep working", async
   expect(await unseal("")).toBe("")
 })
 
-test("a Windows session whose DPAPI cannot be loaded stores the value as plaintext and says why", async () => {
+test("a Windows session whose DPAPI cannot be loaded falls back to AES-GCM", async () => {
   const platform = Object.getOwnPropertyDescriptor(process, "platform")
   Object.defineProperty(process, "platform", { value: "win32", configurable: true })
   _setCryptoForTests({ loadError: "crypt32.dll failed to load" })
   const logs = []
   try {
     const stored = await seal("jwt-3", { log: (level, message) => logs.push([level, message]) })
-    // the same 0.1.3-safe outcome as an outright refusal: plaintext + a reason
-    expect(stored).toBe("jwt-3")
+    expect(stored).toStartWith("aesgcm:v1:")
+    expect(stored).not.toContain("jwt-3")
     expect(await unseal(stored)).toBe("jwt-3")
     expect(logs.length).toBe(1)
     expect(logs[0][0]).toBe("warn")

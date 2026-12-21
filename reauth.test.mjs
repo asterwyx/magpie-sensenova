@@ -4,7 +4,7 @@
 import "./nonet.mjs"
 import { afterEach, expect, test } from "bun:test"
 import { SenseNovaAuthPlugin, _internal } from "./index.mjs"
-import { unseal } from "./lib/dpapi.mjs"
+import { isSealed, unseal } from "./lib/dpapi.mjs"
 import { fakeSenseNova, json, jwksOf } from "./fake.mjs"
 
 let f
@@ -123,6 +123,98 @@ test("a password sign-in saves the username and sealed password without logging 
   expect(JSON.stringify(logs)).not.toContain(PASSWORD)
 })
 
+test("a legacy plaintext password is encrypted before automatic sign-in uses it", async () => {
+  f = fakeSenseNova()
+  let logins = 0
+  passwordRoutes({
+    onLogin: () => {
+      logins++
+    },
+  })
+  keyRoutes({ existing: "sk-existing" })
+  f.route("POST " + tokenPath(), (r) => {
+    if (r.form?.grant_type === "refresh_token") return jsonError("invalid_grant", "revoked")
+    return json({ access_token: "new-access", refresh_token: "new-refresh", expires_in: 10800 })
+  })
+  const sets = []
+  const p = await SenseNovaAuthPlugin({ client: client({ sets }) })
+  const stored = await storedAuth({ password: PASSWORD })
+  const out = await p.auth.refresh(stored)
+
+  expect(logins).toBe(1)
+  expect(sets.length).toBe(1)
+  expect(isSealed(sets[0].password)).toBe(true)
+  expect(sets[0].password).not.toBe(PASSWORD)
+  expect(JSON.stringify(sets[0])).not.toContain(PASSWORD)
+  expect(await unseal(sets[0].password)).toBe(PASSWORD)
+  expect(isSealed(out.password)).toBe(true)
+  expect(await unseal(out.password)).toBe(PASSWORD)
+})
+
+test("a plaintext password that cannot be encrypted is removed and never signs in", async () => {
+  f = fakeSenseNova()
+  let logins = 0
+  passwordRoutes({
+    onLogin: () => {
+      logins++
+    },
+  })
+  f.route("POST " + tokenPath(), () => jsonError("invalid_grant", "revoked"))
+  const sets = []
+  const logs = []
+  const broken = {
+    app: { log: async ({ body }) => logs.push(body) },
+    auth: {
+      set: async ({ body }) => {
+        sets.push(body)
+        throw new Error("auth storage is read-only")
+      },
+    },
+  }
+  const p = await SenseNovaAuthPlugin({ client: broken })
+  const stored = await storedAuth({ password: PASSWORD })
+  const err = await p.auth.refresh(stored).then(() => null, (e) => e)
+
+  expect(err).toBeInstanceOf(Error)
+  expect(err.dead).toBe(true)
+  expect(err.signIn).toBe("expired")
+  expect(logins).toBe(0)
+  expect(sets.some((body) => !Object.hasOwn(body, "password"))).toBe(true)
+  expect(
+    sets.some(
+      (body) =>
+        !Object.hasOwn(body, "password") && !Object.hasOwn(body, "access") && !Object.hasOwn(body, "refresh"),
+    ),
+  ).toBe(true)
+  expect(JSON.stringify(sets)).not.toContain(PASSWORD)
+  expect(JSON.stringify(logs)).not.toContain(PASSWORD)
+  expect(logs.some((entry) => String(entry?.message ?? "").includes("removed the saved password"))).toBe(true)
+})
+
+test("an unreadable encrypted password is removed before asking to sign in again", async () => {
+  f = fakeSenseNova()
+  let logins = 0
+  passwordRoutes({
+    onLogin: () => {
+      logins++
+    },
+  })
+  f.route("POST " + tokenPath(), () => jsonError("invalid_grant", "revoked"))
+  const sets = []
+  const p = await SenseNovaAuthPlugin({ client: client({ sets }) })
+  const stored = await storedAuth({ password: "aesgcm:v1:truncated" })
+  const err = await p.auth.refresh(stored).then(() => null, (e) => e)
+
+  expect(err).toBeInstanceOf(Error)
+  expect(err.signIn).toBe("expired")
+  expect(logins).toBe(0)
+  expect(sets.length).toBe(1)
+  expect(Object.hasOwn(sets[0], "password")).toBe(false)
+  expect(Object.hasOwn(sets[0], "access")).toBe(false)
+  expect(Object.hasOwn(sets[0], "refresh")).toBe(false)
+  expect(Object.hasOwn(sets[0], "expires")).toBe(false)
+})
+
 test("invalid_grant signs in again once, returns a complete record, and reuses the magpie key", async () => {
   f = fakeSenseNova()
   let logins = 0
@@ -203,7 +295,8 @@ test("an already renewed credential is used without signing in again (usage reco
   })
   const stored = await storedAuth()
   const current = { value: stored }
-  const p = await SenseNovaAuthPlugin({ client: client() })
+  const sets = []
+  const p = await SenseNovaAuthPlugin({ client: client({ sets }) })
   const getAuth = async () => current.value
   const timer = setTimeout(async () => {
     current.value = { ...stored, access: await sealed("their-access"), refresh: await sealed("their-refresh") }
@@ -342,7 +435,8 @@ test("usage recover also stops on a failed password sign-in with expired", async
     if (r.form?.grant_type === "refresh_token") return jsonError("invalid_grant", "revoked")
     return json({ access_token: "new-access", refresh_token: "new-refresh", expires_in: 10800 })
   })
-  const p = await SenseNovaAuthPlugin({ client: client() })
+  const sets = []
+  const p = await SenseNovaAuthPlugin({ client: client({ sets }) })
   const stored = await storedAuth({ refresh: "old-refresh" })
   const u = await p.auth.usage(async () => stored)
   expect(u.error).toContain("automatic sign-in failed")
@@ -351,6 +445,10 @@ test("usage recover also stops on a failed password sign-in with expired", async
   expect(u.error).not.toContain("old-refresh")
   expect(u.signIn).toBe("expired")
   expect(logins).toBe(1)
+  expect(sets.length).toBe(1)
+  expect(Object.hasOwn(sets[0], "password")).toBe(false)
+  expect(Object.hasOwn(sets[0], "access")).toBe(false)
+  expect(Object.hasOwn(sets[0], "refresh")).toBe(false)
 })
 
 test("an account without a saved password keeps the sign-in-again behaviour", async () => {

@@ -1,0 +1,43 @@
+{
+  "data": [
+    {
+      "id": "sensenova-6.9-flash",
+      "name": "sensenova-6.9-flash",
+      "created": 1798070400,
+      "input_modalities": ["text", "image"],
+      "output_modalities": ["text"],
+      "context_length": 1048576,
+      "max_output_length": 393216,
+      "supported_features": ["tools", "reasoning"],
+      "businesses": ["tokenplan", "metered"]
+    },
+    {
+      "id": "sensenova-6.8-flash-lite",
+      "name": "sensenova-6.8-flash-lite",
+      "created": 1798070400,
+      "input_modalities": ["text", "image"],
+      "output_modalities": ["text"],
+      "context_length": 262144,
+      "max_output_length": 65536,
+      "supported_features": ["tools", "reasoning"],
+      "businesses": ["tokenplan", "metered"]
+    },
+    {
+      "id": "sensenova-u1.6-lite",
+      "name": "sensenova-u1.6-lite",
+      "created": 1798070400,
+      "input_modalities": ["text", "image"],
+      "output_modalities": ["image"],
+      "supported_features": [],
+      "businesses": ["tokenplan", "metered"]
+    },
+    {
+      "id": "sensenova-decision",
+      "name": "sensenova-decision",
+      "created": 1798070400,
+      "input_modalities": ["text", "image", "video"],
+      "output_modalities": ["json"],
+      "businesses": ["tokenplan", "metered"]
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 import "./nonet.mjs"
 import { afterEach, expect, test } from "bun:test"
+import { readFileSync } from "node:fs"
 import { SenseNovaAIAuthPlugin, SenseNovaAuthPlugin } from "./opencode.mjs"
 import { fakeSenseNova, json, jwtOf } from "./fake.mjs"
 import { AI_CONSOLE_ORIGIN } from "./lib/ai.mjs"
@@ -36,6 +37,7 @@ test("OpenCode exposes separate international and mainland providers", async () 
     name: "SenseNova AI",
     api: "https://token.sensenova.ai/v1",
     npm: "@ai-sdk/openai-compatible",
+    decide: true,
     models: {},
   })
   expect(cfg.provider["sensenova-token-plan"].api).toBe("https://token.sensenova.cn/v1")
@@ -550,5 +552,67 @@ test("an international catalogue with no text models lists no models and says wh
     { baseURL: `${server.origin}/v1` },
   )
   expect(await plugin.provider.models({ models: { pinned: {} } }, { auth: { type: "api", key: "sk-test" } })).toEqual({})
-  expect(logs.some((l) => l.level === "warn" && l.message.includes("lists no text-output models"))).toBe(true)
+  expect(logs.some((l) => l.level === "warn" && l.message.includes("lists no usable models"))).toBe(true)
+})
+
+test("a magpie host lists the international decision model and routes System One to its own host", async () => {
+  // The international /v1/models carries sensenova-decision with
+  // output_modalities ["json"]. It is not a chat model: magpie asks it through
+  // System One, and the endpoint must stay on the international host rather
+  // than borrowing the mainland decision constant.
+  server = fakeSenseNova()
+  const models = JSON.parse(readFileSync(new URL("./testdata/models-ai.json", import.meta.url), "utf8"))
+  server.route("GET /v1/models", () => json(models))
+  server.route("POST /sensenova-decision/v1/systemone", () =>
+    json({ answers: { intent: { type: "choice", choice: "bug", confidence: 0.9 } } }),
+  )
+  const plugin = await SenseNovaAIAuthPlugin({ magpie: {} }, { baseURL: `${server.origin}/v1` })
+  const cfg = {}
+  await plugin.config(cfg)
+  expect(cfg.provider["sensenova-ai"].decide).toBe(true)
+
+  const listed = await plugin.provider.models({}, { auth: { type: "api", key: "sk-international" } })
+  const decision = listed["sensenova-decision"]
+  expect(decision).toBeDefined()
+  expect(decision.decides).toBe(true)
+  // Docs: text + image input; the live row's video is not advertised.
+  expect(decision.modalities).toEqual({ input: ["text", "image"], output: ["json"] })
+  expect(decision.capabilities.input).toMatchObject({ text: true, image: true, video: false })
+  expect(decision.capabilities.output).toEqual({ text: false, json: true })
+  expect(decision.tool_call).toBe(false)
+  expect(decision.capabilities.toolcall).toBe(false)
+  expect(decision.api.url).toBe(`${server.origin}/sensenova-decision/v1/systemone`)
+  // It must never be offered as a chat model: Chat Completions answers 400.
+  const chat = models.data.filter((m) => (m.output_modalities ?? []).includes("text")).map((m) => m.id)
+  expect(chat).not.toContain("sensenova-decision")
+  expect(Object.keys(listed).sort()).toEqual([
+    "sensenova-6.9-flash",
+    "sensenova-decision",
+    "sensenova-6.8-flash-lite",
+  ].sort())
+
+  const loader = await plugin.auth.loader(async () => ({ type: "api", key: await seal("sk-international") }))
+  const res = await loader.fetch(`${loader.baseURL}/v1/systemone`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${loader.apiKey}` },
+    body: JSON.stringify({ model: "sensenova-decision", state: "x", questions: {} }),
+  })
+  expect(res.status).toBe(200)
+  const asked = server.seen.find((r) => r.path === "/sensenova-decision/v1/systemone")
+  expect(asked).toBeDefined()
+  expect(asked.json.model).toBe("sensenova-decision")
+  expect(server.seen.some((r) => r.path === "/v1/systemone")).toBe(false)
+})
+
+test("a chat host does not list the international decision model", async () => {
+  server = fakeSenseNova()
+  const models = JSON.parse(readFileSync(new URL("./testdata/models-ai.json", import.meta.url), "utf8"))
+  server.route("GET /v1/models", () => json(models))
+  const plugin = await SenseNovaAIAuthPlugin({}, { baseURL: `${server.origin}/v1` })
+  const listed = await plugin.provider.models(
+    { models: { pinned: {} } },
+    { auth: { type: "api", key: "sk-international" } },
+  )
+  expect(listed["sensenova-decision"]).toBeUndefined()
+  expect(Object.keys(listed).sort()).toEqual(["sensenova-6.9-flash", "sensenova-6.8-flash-lite"].sort())
 })

@@ -170,7 +170,9 @@ test("a magpie host lists the decision model as System One, not chat", async () 
   expect(decision.limit).toEqual({ context: 0, output: 0 })
   expect(decision.tool_call).toBe(false)
   expect(decision.capabilities.toolcall).toBe(false)
-  expect(decision.api.url).toBe("https://token.sensenova.cn/sensenova-decision/v1")
+  // The endpoint follows the provider's base, so a local fake stays local and
+  // the production mainland base gives the mainland decision base.
+  expect(decision.api.url).toBe(`${f.origin}/sensenova-decision/v1/systemone`)
   // It must never be offered as a chat model: Chat Completions answers 400.
   const chat = chatModels(extractModels(MODELS)).map((m) => m.id)
   expect(chat).not.toContain("sensenova-decision")

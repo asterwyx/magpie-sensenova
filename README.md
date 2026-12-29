@@ -170,6 +170,13 @@ Magpie 宿主下列表还包括计划覆盖的绘图模型（如 `sensenova-u1.5
 声明输出 `image`（`capabilities.output: { text: false, image: true }`，不提供
 工具），供 Drawers 识别；OpenCode 下不列图像模型。
 
+计划覆盖的 `sensenova-decision` 只在 Magpie 下列出，作为**决策模型**而不是聊天
+模型：它走 System One（`POST https://token.sensenova.cn/sensenova-decision/v1/systemone`），
+输入文本与图像，输出结构化 `json`，不提供工具，也不进入聊天或默认模型选择，
+避免 Chat Completions 返回 400。插件把 provider 标记为 `decide: true`、该模型
+标记为 `decides`，magpie 才会把它当路由分类器/决策模型；`/v1/models` 行里的
+`video` 不上报，因为官方文档明确 API 暂不支持视频。OpenCode 下不列决策模型。
+
 官方文档列出三种兼容格式：Chat Completions、Anthropic Messages、OpenAI Responses。
 所有对话模型都声明 Chat 与 Messages；Responses 只声明官方表里列出的模型：
 国际站 `sensenova-6.9-flash` / `sensenova-6.8-flash-lite`，国内站
@@ -396,6 +403,16 @@ longer list `sensenova-6.8-flash`, and do not state that 6.8 Flash routes to
 6.8 Flash when the live `/v1/models` still returns that ID. The override only
 covers ids models.dev lacks; models models.dev already lists keep their live
 limits.
+
+Plan-covered `sensenova-decision` is listed only under Magpie, as a **decision
+model**, not a chat model: it answers through System One
+(`POST https://token.sensenova.cn/sensenova-decision/v1/systemone`) with text and
+image input and structured `json` output, offers no tools, and is never part of
+the chat/default model selection (Chat Completions answers 400 to it). The
+plugin sets `decide: true` on the provider and `decides` on the model so magpie
+treats it as a routing classifier/decision model. The live row's `video` input is
+not advertised because the docs say the API does not support video yet. OpenCode
+does not list decision models.
 
 `context_guard` (default on) never touches the request body or blocks a request
 before sending: HTTP 200 and every non-400 response pass through untouched. Only

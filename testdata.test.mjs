@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs"
 import { afterEach, expect, test } from "bun:test"
 import { SenseNovaAuthPlugin, _internal } from "./index.mjs"
 import { fakeSenseNova, json } from "./fake.mjs"
+import { chatModels, extractModels } from "./lib/models.mjs"
 
 let f
 afterEach(() => f?.close())
@@ -28,7 +29,7 @@ test("the real pools become one window per pool per span, with the models each c
   ])
   // the default pool leads, so its meters show whatever groups by model
   expect(u.windows[0].models).toContain("glm-5.2")
-  expect(u.windows[0].models.length).toBe(18)
+  expect(u.windows[0].models.length).toBe(19)
   expect(u.windows[2].models).toEqual(["sensenova-6.7-flash-lite", "sensenova-6.8-flash-lite"])
   // the counts are the console's, the share is computed from them
   expect(u.windows[0].display).toBe("120000 / 120000")
@@ -46,9 +47,10 @@ test("the real catalogue is filtered to what this account's plan can chat with",
   f.route("GET /lite/console/v1/tokenplan/pool-usage", () => json(POOLS))
   const p = await SenseNovaAuthPlugin({ client: { auth: { set: async () => {} } } })
   const models = await p.provider.models({ id: "sensenova-token-plan", models: {} }, { auth })
-  // the catalogue serves seven, all of them marked "tokenplan"; the plan's
-  // pools cover six of those, and one of the six only draws images
-  expect(MODELS.data.length).toBe(7)
+  // the catalogue serves eight, all of them marked "tokenplan"; the plan's
+  // pools cover seven of those. One only draws images and one answers only
+  // through System One, so neither is a chat model this host lists.
+  expect(MODELS.data.length).toBe(8)
   expect(Object.keys(models).sort()).toEqual([
     "deepseek-flash",
     "deepseek-v4-flash",
@@ -60,6 +62,8 @@ test("the real catalogue is filtered to what this account's plan can chat with",
   expect(models["deepseek-v4.1-flash"]).toBeUndefined()
   // the one that draws is left out: a chat endpoint answers 404 to it
   expect(models["sensenova-u1.5-lite"]).toBeUndefined()
+  // the decision model is left out of a chat host's listing
+  expect(models["sensenova-decision"]).toBeUndefined()
 })
 
 test("the live catalogue supplies limits while the directory supplies capabilities", async () => {
@@ -133,6 +137,56 @@ test("a magpie host lists the drawing model as one that outputs images", async (
   expect(models["deepseek-flash"].capabilities.output).toEqual({ text: true })
   // the capability and the flag beside it say the same thing
   for (const m of Object.values(models)) expect(m.capabilities.toolcall).toBe(m.tool_call)
+})
+
+test("a magpie host lists the decision model as System One, not chat", async () => {
+  // /v1/models now carries sensenova-decision with output_modalities ["json"].
+  // It is not a Chat Completions model: magpie asks it through System One, and
+  // its URL sits beside the chat base, so the loader's fetch routes
+  // /v1/systemone to the vendor's decision path.
+  f = fakeSenseNova()
+  f.route("GET /models", () => json(MODELS))
+  f.route("GET /lite/console/v1/tokenplan/pool-usage", () => json(POOLS))
+  f.route("POST /sensenova-decision/v1/systemone", () =>
+    json({ answers: { intent: { type: "choice", choice: "bug", confidence: 0.9 } } }),
+  )
+  const p = await SenseNovaAuthPlugin({
+    magpie: {},
+    client: { auth: { set: async () => {} } },
+  })
+  const cfg = {}
+  await p.config(cfg)
+  expect(cfg.provider["sensenova-token-plan"].decide).toBe(true)
+
+  const models = await p.provider.models({ id: "sensenova-token-plan", models: {} }, { auth })
+  const decision = models["sensenova-decision"]
+  expect(decision).toBeDefined()
+  expect(decision.decides).toBe(true)
+  // Docs: text + image input. /v1/models also lists video, but the API does
+  // not support it yet, so it is not advertised.
+  expect(decision.modalities).toEqual({ input: ["text", "image"], output: ["json"] })
+  expect(decision.capabilities.input).toMatchObject({ text: true, image: true, video: false })
+  expect(decision.capabilities.output).toEqual({ text: false, json: true })
+  expect(decision.limit).toEqual({ context: 0, output: 0 })
+  expect(decision.tool_call).toBe(false)
+  expect(decision.capabilities.toolcall).toBe(false)
+  expect(decision.api.url).toBe("https://token.sensenova.cn/sensenova-decision/v1")
+  // It must never be offered as a chat model: Chat Completions answers 400.
+  const chat = chatModels(extractModels(MODELS)).map((m) => m.id)
+  expect(chat).not.toContain("sensenova-decision")
+  expect(chat).toContain("deepseek-flash")
+
+  const loader = await p.auth.loader(async () => auth)
+  const res = await loader.fetch(`${loader.baseURL}/v1/systemone`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${loader.apiKey}` },
+    body: JSON.stringify({ model: "sensenova-decision", state: "x", questions: {} }),
+  })
+  expect(res.status).toBe(200)
+  const asked = f.seen.find((r) => r.path === "/sensenova-decision/v1/systemone")
+  expect(asked).toBeDefined()
+  expect(asked.json.model).toBe("sensenova-decision")
+  expect(f.seen.some((r) => r.path === "/v1/systemone")).toBe(false)
 })
 
 test("the bootstrap list is a subset of what the plan and catalogue agree on", async () => {

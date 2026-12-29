@@ -41,6 +41,7 @@ import {
 } from "./lib/protocol.mjs";
 import { poolsOf, toUsage, usageOf } from "./lib/quota.mjs";
 import {
+  DECISION_BASE_URL,
   FALLBACK_MODELS,
   catalogModels,
   chatModels,
@@ -48,9 +49,11 @@ import {
   createModelEfforts,
   fellBack,
   filterByPlan,
+  isDecisionModel,
   modelOf,
   toConfigModel,
 } from "./lib/models.mjs";
+import { systemoneFetch } from "./lib/systemone.mjs";
 
 const PROVIDER_ID = "sensenova-token-plan";
 const AI_PROVIDER_ID = "sensenova-ai";
@@ -760,16 +763,30 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
 
   const bootModels = () =>
     Object.fromEntries(
-      chatModels(FALLBACK_MODELS).map((m) => [m.id, toConfigModel(m, wireFor(PROVIDER_ID, m.id, options))]),
+      catalogModels(FALLBACK_MODELS, { images: false, decisions: hostIsMagpie }).map((m) => [
+        m.id,
+        toConfigModel(m, {
+          ...wireFor(PROVIDER_ID, m.id, options),
+          decides: isDecisionModel(m),
+          api: isDecisionModel(m) ? DECISION_BASE_URL : undefined,
+        }),
+      ]),
     );
 
   const declareModels = () =>
     Object.fromEntries(
-      catalogModels(catalog.peek() ?? FALLBACK_MODELS, { images: hostIsMagpie }).map((m) => [
+      catalogModels(catalog.peek() ?? FALLBACK_MODELS, {
+        images: hostIsMagpie,
+        decisions: hostIsMagpie,
+      }).map((m) => [
         m.id,
         toConfigModel(
           m,
-          wireFor(PROVIDER_ID, m.id, options, { chat: (m.outputModalities ?? ["text"]).includes("text") }),
+          {
+            ...wireFor(PROVIDER_ID, m.id, options, { chat: (m.outputModalities ?? ["text"]).includes("text") }),
+            decides: isDecisionModel(m),
+            api: isDecisionModel(m) ? DECISION_BASE_URL : undefined,
+          },
         ),
       ]),
     );
@@ -1003,6 +1020,10 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
       p.name ??= "SenseNova Token Plan";
       p.npm ??= NPM;
       p.api ??= baseURL;
+      // magpie's System One: the provider serves decisions at its own base
+      // /v1/systemone (the loader's fetch routes it to SenseNova's decision
+      // path), and only models marked `decides` take part.
+      p.decide = true;
       p.models = { ...bootModels(), ...(p.models ?? {}) };
     },
 
@@ -1046,7 +1067,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
           // normalizeModel keeps the documented capabilities for a known id and
           // lets the live row supply only the current context/output limits.
           const [models, efforts] = await Promise.all([catalog.load(apiKey), modelEfforts.load()]);
-          const live = catalogModels(models, { images: hostIsMagpie });
+          const live = catalogModels(models, { images: hostIsMagpie, decisions: hostIsMagpie });
           if (!live.length) {
             log("warn", "sensenova: the live catalogue lists no usable models; keeping the declared models");
             return fellBack(declared);
@@ -1072,7 +1093,13 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
                   efforts: m.efforts,
                   effortLevels: efforts.get(m.id),
                 },
-                wireFor(PROVIDER_ID, m.id, options, { chat: (m.outputModalities ?? ["text"]).includes("text") }),
+                {
+                  ...wireFor(PROVIDER_ID, m.id, options, {
+                    chat: (m.outputModalities ?? ["text"]).includes("text"),
+                  }),
+                  decides: isDecisionModel(m),
+                  apiUrl: isDecisionModel(m) ? DECISION_BASE_URL : undefined,
+                },
               ),
             ]),
           );
@@ -1411,6 +1438,9 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
         // The streamed Chat usage ask is outermost, so every retry of a body
         // carries the same `stream_options` as the first send.
         fetch = streamUsageFetch(fetch);
+        // System One is the one request whose vendor path differs from the
+        // chat base; this wrapper rewrites only `/v1/systemone`.
+        fetch = systemoneFetch(fetch, { baseURL });
         return {
           baseURL,
           apiKey,

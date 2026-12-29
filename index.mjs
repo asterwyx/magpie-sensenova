@@ -41,7 +41,6 @@ import {
 } from "./lib/protocol.mjs";
 import { poolsOf, toUsage, usageOf } from "./lib/quota.mjs";
 import {
-  DECISION_BASE_URL,
   FALLBACK_MODELS,
   catalogModels,
   chatModels,
@@ -53,7 +52,7 @@ import {
   modelOf,
   toConfigModel,
 } from "./lib/models.mjs";
-import { systemoneFetch } from "./lib/systemone.mjs";
+import { decisionEndpoint, systemoneFetch } from "./lib/systemone.mjs";
 
 const PROVIDER_ID = "sensenova-token-plan";
 const AI_PROVIDER_ID = "sensenova-ai";
@@ -277,9 +276,10 @@ async function authorizeApiKey(input, { baseURL, log, requireCatalog = false }) 
   };
 }
 
-export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
+export async function SenseNovaAIAuthPlugin({ client, magpie } = {}, options = {}) {
   const baseURL = providerBaseURL(options.baseURL, AI_BASE_URL);
   const consoleOrigin = providerBaseURL(options.consoleOrigin, AI_CONSOLE_ORIGIN);
+  const hostIsMagpie = Boolean(magpie);
   const log = logger(client, AI_PROVIDER_ID);
   const catalog = createCatalog({ baseURL });
   const modelEfforts = createModelEfforts();
@@ -347,6 +347,9 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
       provider.name ??= "SenseNova AI";
       provider.npm ??= NPM;
       provider.api ??= baseURL;
+      // magpie's System One: the international site serves its decision
+      // model through the same provider, at a path derived from this base.
+      provider.decide = true;
       provider.models ??= {};
     },
     provider: {
@@ -363,13 +366,16 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
             log("warn", "sensenova-ai: the live catalogue came back empty; listing no models");
             return {};
           }
-          const chat = models.filter((m) => m.outputModalities.includes("text"));
-          if (!chat.length) {
-            log("warn", "sensenova-ai: the live catalogue lists no text-output models; listing no models");
+          // The international catalogue also carries sensenova-decision with
+          // output_modalities ["json"]. It is not a chat model; only magpie
+          // uses it, through System One.
+          const listed = catalogModels(models, { images: false, decisions: hostIsMagpie });
+          if (!listed.length) {
+            log("warn", "sensenova-ai: the live catalogue lists no usable models; listing no models");
             return {};
           }
           return Object.fromEntries(
-            chat.map((m) => [
+            listed.map((m) => [
               m.id,
               modelOf(
                 {
@@ -384,7 +390,13 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
                   efforts: m.efforts,
                   effortLevels: efforts.get(m.id),
                 },
-                wireFor(AI_PROVIDER_ID, m.id, options),
+                {
+                  ...wireFor(AI_PROVIDER_ID, m.id, options, {
+                    chat: (m.outputModalities ?? ["text"]).includes("text"),
+                  }),
+                  decides: isDecisionModel(m),
+                  apiUrl: isDecisionModel(m) ? decisionEndpoint(baseURL) : undefined,
+                },
               ),
             ]),
           );
@@ -431,10 +443,14 @@ export async function SenseNovaAIAuthPlugin({ client } = {}, options = {}) {
         const auth = await getAuth();
         if (auth?.type !== "api") return {};
         const apiKey = await apiKeyOf(auth);
+        if (!apiKey) return {};
         // The gateway times a streamed reply's output speed from the
         // vendor's final usage block; a relayed Chat request keeps the
         // client's body, so the plugin asks for that block itself.
-        return apiKey ? { baseURL, apiKey, fetch: streamUsageFetch(globalThis.fetch) } : {};
+        // System One is the one request whose vendor path differs from the
+        // chat base; this wrapper rewrites only `/v1/systemone`.
+        const fetch = systemoneFetch(streamUsageFetch(globalThis.fetch), { baseURL });
+        return { baseURL, apiKey, fetch };
       },
       async usage(getAuth) {
         const auth = await getAuth();
@@ -569,6 +585,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
 
   const catalog = createCatalog({ baseURL });
   const modelEfforts = createModelEfforts();
+  const decisionBaseURL = decisionEndpoint(baseURL);
   const quotaCache = new Map(); // sealed access -> { at, value }
   const planCache = new Map(); // sealed access -> { at, ids }
 
@@ -768,7 +785,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
         toConfigModel(m, {
           ...wireFor(PROVIDER_ID, m.id, options),
           decides: isDecisionModel(m),
-          api: isDecisionModel(m) ? DECISION_BASE_URL : undefined,
+          api: isDecisionModel(m) ? decisionBaseURL : undefined,
         }),
       ]),
     );
@@ -785,7 +802,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
           {
             ...wireFor(PROVIDER_ID, m.id, options, { chat: (m.outputModalities ?? ["text"]).includes("text") }),
             decides: isDecisionModel(m),
-            api: isDecisionModel(m) ? DECISION_BASE_URL : undefined,
+            api: isDecisionModel(m) ? decisionBaseURL : undefined,
           },
         ),
       ]),
@@ -1098,7 +1115,7 @@ export async function SenseNovaAuthPlugin({ client, magpie } = {}, options = {})
                     chat: (m.outputModalities ?? ["text"]).includes("text"),
                   }),
                   decides: isDecisionModel(m),
-                  apiUrl: isDecisionModel(m) ? DECISION_BASE_URL : undefined,
+                  apiUrl: isDecisionModel(m) ? decisionBaseURL : undefined,
                 },
               ),
             ]),

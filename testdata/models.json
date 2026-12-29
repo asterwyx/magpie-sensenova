@@ -308,6 +308,23 @@
         "tokenplan",
         "metered"
       ]
+    },
+    {
+      "id": "sensenova-decision",
+      "name": "sensenova-decision",
+      "created": 1798070400,
+      "input_modalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "output_modalities": [
+        "json"
+      ],
+      "businesses": [
+        "tokenplan",
+        "metered"
+      ]
     }
   ]
 }
